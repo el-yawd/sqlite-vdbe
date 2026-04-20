@@ -2,6 +2,7 @@
 
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
+use std::os::raw::{c_int, c_void};
 use std::path::Path;
 use std::ptr;
 use std::sync::Once;
@@ -171,6 +172,41 @@ impl Connection {
         unsafe { ffi::sqlite3_errcode(self.raw) }
     }
 
+    /// Register a custom function
+    pub fn create_function_v2(
+        &mut self,
+        name: &str,
+        num_args: i32,
+        text_rep: i32,
+        app: *mut c_void,
+        x_func: Option<unsafe extern "C" fn(*mut ffi::sqlite3_context, c_int, *mut *mut ffi::sqlite3_value)>,
+        x_step: Option<unsafe extern "C" fn(*mut ffi::sqlite3_context, c_int, *mut *mut ffi::sqlite3_value)>,
+        x_final: Option<unsafe extern "C" fn(*mut ffi::sqlite3_context)>,
+        x_destroy: Option<unsafe extern "C" fn(*mut c_void)>,
+    ) -> Result<()> {
+        let c_name = CString::new(name)?;
+        let rc = unsafe {
+            ffi::sqlite3_create_function_v2(
+                self.raw,
+                c_name.as_ptr(),
+                num_args,
+                text_rep,
+                app,
+                x_func,
+                x_step,
+                x_final,
+                x_destroy,
+            )
+        };
+        if rc != ffi::SQLITE_OK {
+            return Err(Error::from_code_with_message(
+                rc,
+                self.last_error().unwrap_or_default(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Get the raw connection pointer
     ///
     /// # Safety
@@ -196,6 +232,79 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_create_function_v2() {
+        let mut conn = Connection::open_in_memory().unwrap();
+
+        unsafe extern "C" fn my_func(
+            ctx: *mut ffi::sqlite3_context,
+            argc: c_int,
+            argv: *mut *mut ffi::sqlite3_value,
+        ) {
+            if argc > 0 {
+                let args = std::slice::from_raw_parts(argv, argc as usize);
+                let val = ffi::sqlite3_value_int(args[0]);
+                ffi::sqlite3_result_int(ctx, val + 1);
+            }
+        }
+
+        let result = conn.create_function_v2(
+            "add_one",
+            1,
+            ffi::SQLITE_UTF8 | ffi::SQLITE_DETERMINISTIC,
+            ptr::null_mut(),
+            Some(my_func),
+            None,
+            None,
+            None,
+        );
+
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_create_function_v2_with_destroy() {
+        let mut conn = Connection::open_in_memory().unwrap();
+
+        unsafe extern "C" fn my_destroy(app: *mut c_void) {
+            let flag = app as *mut bool;
+            *flag = true;
+        }
+
+        let mut destroyed = false;
+
+        let result = conn.create_function_v2(
+            "dummy_destroy",
+            0,
+            ffi::SQLITE_UTF8,
+            &mut destroyed as *mut _ as *mut c_void,
+            None,
+            None,
+            None,
+            Some(my_destroy),
+        );
+
+        assert!(result.is_ok());
+        drop(conn);
+        assert!(destroyed);
+    }
+
+    #[test]
+    fn test_create_function_v2_invalid_name() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let result = conn.create_function_v2(
+            "bad\0name",
+            1,
+            ffi::SQLITE_UTF8,
+            std::ptr::null_mut(),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(result.is_err());
+    }
 
     #[test]
     fn test_open_in_memory() {

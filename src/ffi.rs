@@ -21,6 +21,12 @@ pub enum sqlite3_stmt {}
 /// Opaque VDBE program handle
 pub enum Vdbe {}
 
+/// Opaque function context handle
+pub enum sqlite3_context {}
+
+/// Opaque SQLite value handle
+pub enum sqlite3_value {}
+
 // =============================================================================
 // Result codes
 // =============================================================================
@@ -70,6 +76,20 @@ pub const SQLITE_OPEN_NOMUTEX: c_int = 0x00008000;
 pub const SQLITE_OPEN_FULLMUTEX: c_int = 0x00010000;
 pub const SQLITE_OPEN_SHAREDCACHE: c_int = 0x00020000;
 pub const SQLITE_OPEN_PRIVATECACHE: c_int = 0x00040000;
+
+// =============================================================================
+// Text Encoding
+// =============================================================================
+
+pub const SQLITE_UTF8: c_int = 1;
+pub const SQLITE_UTF16LE: c_int = 2;
+pub const SQLITE_UTF16BE: c_int = 3;
+pub const SQLITE_UTF16: c_int = 4;
+pub const SQLITE_ANY: c_int = 5;
+pub const SQLITE_UTF16_ALIGNED: c_int = 8;
+
+pub const SQLITE_DETERMINISTIC: c_int = 0x000000800;
+pub const SQLITE_DIRECTONLY: c_int = 0x000080000;
 
 // =============================================================================
 // P4 type constants (from vdbe.h)
@@ -164,6 +184,33 @@ unsafe extern "C" {
 
     pub fn sqlite3_errcode(db: *mut sqlite3) -> c_int;
 
+    // =========================================================================
+    // Function Registration
+    // =========================================================================
+
+    pub fn sqlite3_create_function_v2(
+        db: *mut sqlite3,
+        zFunctionName: *const c_char,
+        nArg: c_int,
+        eTextRep: c_int,
+        pApp: *mut c_void,
+        xFunc: Option<unsafe extern "C" fn(*mut sqlite3_context, c_int, *mut *mut sqlite3_value)>,
+        xStep: Option<unsafe extern "C" fn(*mut sqlite3_context, c_int, *mut *mut sqlite3_value)>,
+        xFinal: Option<unsafe extern "C" fn(*mut sqlite3_context)>,
+        xDestroy: Option<unsafe extern "C" fn(*mut c_void)>,
+    ) -> c_int;
+
+    // =========================================================================
+    // Function Evaluation
+    // =========================================================================
+
+    pub fn sqlite3_value_int(val: *mut sqlite3_value) -> c_int;
+
+    pub fn sqlite3_result_int(pCtx: *mut sqlite3_context, iVal: c_int);
+
+    pub fn sqlite3_user_data(pCtx: *mut sqlite3_context) -> *mut c_void;
+
+    // =========================================================================
     // =========================================================================
     // Statement execution (sqlite3_stmt is really Vdbe*)
     // =========================================================================
