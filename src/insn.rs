@@ -1880,11 +1880,13 @@ pub enum Insn {
     // =========================================================================
     // Blob and String Operations
     // =========================================================================
-    /// P4 points to a blob of data P1 bytes long. Store this blob in register
-    /// P2.
+    /// Store the blob `value` in register `dest`.
+    ///
+    /// Emitted with P1 = `value.len()` and the bytes in P4. For a zero-filled
+    /// blob (such as an empty bloom filter), pass `vec![0; n]`.
     Blob {
-        /// Length of blob
-        len: i32,
+        /// The bytes, which may include NUL
+        value: Vec<u8>,
         /// Destination register
         dest: i32,
     },
@@ -3468,7 +3470,7 @@ impl Insn {
             } => (*src, *dest, *null_value, 0),
 
             // Blob/String
-            Insn::Blob { len, dest } => (*len, *dest, 0, 0),
+            Insn::Blob { value, dest } => (value.len() as i32, *dest, 0, 0),
             Insn::String { value, dest } => (value.len() as i32, *dest, 0, 0),
             Insn::Variable { param, dest } => (*param, *dest, 0, 0),
 
@@ -3775,6 +3777,7 @@ impl Insn {
     pub(crate) fn p4(&self) -> Option<InsnP4> {
         match self {
             Insn::String8 { value, .. } => Some(InsnP4::String(value.clone())),
+            Insn::Blob { value, .. } => Some(InsnP4::Bytes(value.clone())),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
             Insn::Filter { key_count, .. } | Insn::FilterAdd { key_count, .. } => {
                 Some(InsnP4::Int(*key_count))
@@ -4056,6 +4059,8 @@ impl Insn {
 pub(crate) enum InsnP4 {
     Int(i32),
     String(String),
+    /// Bytes whose length is in P1 (may include NUL)
+    Bytes(Vec<u8>),
 }
 
 /// Split 64 bits into (low 32, high 32), as SQLite's `LOWER32`/`UPPER32` do.

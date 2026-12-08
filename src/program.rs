@@ -287,6 +287,10 @@ impl ProgramBuilder {
         let p4_str = match insn.p4() {
             Some(InsnP4::Int(i)) => i.to_string(),
             Some(InsnP4::String(ref s)) => s.clone(),
+            Some(InsnP4::Bytes(ref b)) => {
+                let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                format!("x'{hex}'")
+            }
             None => String::new(),
         };
 
@@ -318,25 +322,10 @@ impl ProgramBuilder {
                             .map(|_| s.as_bytes())
                             .map_err(Error::NulError)
                     };
-                    match p4.and_then(sqlite_string) {
-                        Ok(ptr) => unsafe {
-                            ffi::sqlite3VdbeAddOp4(
-                                self.raw,
-                                opcode,
-                                p1,
-                                p2,
-                                p3,
-                                ptr,
-                                ffi::P4_DYNAMIC, // SQLite takes ownership and frees
-                            )
-                        },
-                        Err(e) => {
-                            // Keep the addresses right; `finish` reports the error.
-                            self.deferred_error.get_or_insert(e);
-                            unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
-                        }
-                    }
+                    self.add_op4_bytes(opcode, p1, p2, p3, p4)
                 }
+                // Its length is in P1, so the bytes may include NUL.
+                InsnP4::Bytes(ref b) => self.add_op4_bytes(opcode, p1, p2, p3, Ok(b)),
             };
             if p5 != 0 {
                 unsafe { ffi::sqlite3VdbeChangeP5(self.raw, p5) };
@@ -365,6 +354,21 @@ impl ProgramBuilder {
     // =========================================================================
     // Legacy API (kept for backwards compatibility)
     // =========================================================================
+
+    /// Add an op whose P4 is a copy of `p4` (freed by SQLite). If `p4` is an
+    /// error, or the copy fails, add the op without P4 to keep the addresses
+    /// right; `finish` reports the error.
+    fn add_op4_bytes(&mut self, opcode: i32, p1: i32, p2: i32, p3: i32, p4: Result<&[u8]>) -> i32 {
+        match p4.and_then(sqlite_string) {
+            Ok(ptr) => unsafe {
+                ffi::sqlite3VdbeAddOp4(self.raw, opcode, p1, p2, p3, ptr, ffi::P4_DYNAMIC)
+            },
+            Err(e) => {
+                self.deferred_error.get_or_insert(e);
+                unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
+            }
+        }
+    }
 
     /// Add an opcode with no operands
     ///

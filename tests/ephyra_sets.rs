@@ -88,7 +88,7 @@ fn bloom_filter_matches_model(c: FilterCase) {
     let out = b.alloc_register();
     // A zero-filled blob of `bytes` bytes is an empty filter.
     b.add(Insn::Blob {
-        len: c.bytes,
+        value: vec![0; c.bytes as usize],
         dest: filter,
     });
     let mut expected = Vec::new();
