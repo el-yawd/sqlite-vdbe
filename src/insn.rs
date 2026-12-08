@@ -1898,17 +1898,13 @@ pub enum Insn {
         dest: i32,
     },
 
-    /// The string value P4 of length P1 (bytes) is stored in register P2.
-    ///
-    /// If P3 is not zero and the content of register P3 is equal to P5, then
-    /// the datatype of the register P2 is converted to BLOB.
+    /// Store a string in register P2. Its byte length is P1 and its bytes are
+    /// P4, so it may contain NUL bytes.
     String {
-        /// Length of string
-        len: i32,
-        /// Destination register
+        /// The string to store (P4; its length in bytes is P1)
+        value: String,
+        /// Destination register (P2)
         dest: i32,
-        /// Optional blob conversion register
-        blob_reg: i32,
     },
 
     /// Transfer the values of bound parameter P1 into register P2.
@@ -1955,16 +1951,17 @@ pub enum Insn {
     // =========================================================================
     // Subroutine Operations
     // =========================================================================
-    /// Mark the beginning of a subroutine that can be entered in-line or that
-    /// can be called using Gosub.
+    /// Mark the beginning of a subroutine that can be entered in-line or
+    /// called with `Gosub`: set the return register to NULL.
     ///
-    /// The subroutine should be terminated by a Return instruction that has a
-    /// P1 equal to the P1 of this opcode.
+    /// End the subroutine with a `Return` on the same register. Entered
+    /// in-line, the register holds no address and the `Return` falls through;
+    /// called with `Gosub`, it returns. A `Gosub` must target the instruction
+    /// *after* `BeginSubrtn` (as SQLite's code generator does): entering at
+    /// the `BeginSubrtn` itself clears the return address.
     BeginSubrtn {
-        /// Subroutine return address register
+        /// Return address register, set to NULL (P2)
         return_reg: i32,
-        /// Jump target for direct entry
-        target: i32,
     },
 
     // =========================================================================
@@ -2966,21 +2963,25 @@ pub enum Insn {
         dest: i32,
     },
 
-    /// Test if a value is in a RowSet.
+    /// Test if a value is in a RowSet, and insert it.
     ///
-    /// Check if the integer in P3 is in the RowSet in P1. If found, jump to P2.
-    /// Otherwise, insert it into the RowSet and continue.
+    /// If the RowSet in r\[P1\] contains the integer in r\[P3\], jump to P2.
+    /// Otherwise insert the integer and continue.
     ///
-    /// P4 is an integer (set number) that identifies which set within the
-    /// RowSet to test/insert. If P4 is -1, only test; if P4 >= 0, also insert.
+    /// Values are inserted in sets (phases), each identified by its P4
+    /// (`set_num`): the first set must use 0, later sets distinct positive
+    /// numbers, and the final set may use -1. Within a set, values must be
+    /// distinct. With 0 the value is only inserted (nothing can be found
+    /// yet); with -1 it is only tested; a value is found if it was inserted
+    /// as part of an earlier set.
     RowSetTest {
-        /// RowSet register
+        /// RowSet register (P1)
         rowset: i32,
-        /// Jump target if found
+        /// Jump target if found (P2)
         target: i32,
-        /// Value register
+        /// Register holding the integer value (P3)
         value: i32,
-        /// Set number
+        /// Set number (P4): 0 for the first set, then positive, -1 for the last
         set_num: i32,
     },
 
@@ -2992,11 +2993,11 @@ pub enum Insn {
     /// Compute a hash on the P4 registers starting with r\[P3\] and add that
     /// hash to the bloom filter contained in r\[P1\].
     FilterAdd {
-        /// Bloom filter register
+        /// Register holding the bloom filter (a blob, e.g. from `Blob`) (P1)
         filter: i32,
-        /// Start of key registers
+        /// First key register (P3)
         key_start: i32,
-        /// Number of key registers
+        /// Number of key registers (P4)
         key_count: i32,
     },
 
@@ -3006,15 +3007,16 @@ pub enum Insn {
     /// Check if that hash is in the bloom filter in P1. If not present,
     /// jump to P2. Otherwise fall through.
     ///
-    /// False negatives are harmless - it's always safe to fall through.
+    /// False positives are possible (the jump is not taken for a key that
+    /// was never added); false negatives are not.
     Filter {
-        /// Bloom filter register
+        /// Register holding the bloom filter (a blob, e.g. from `Blob`) (P1)
         filter: i32,
-        /// Jump target if not in filter
+        /// Jump target if the key is definitely not in the filter (P2)
         target: i32,
-        /// Start of key registers
+        /// First key register (P3)
         key_start: i32,
-        /// Number of key registers
+        /// Number of key registers (P4)
         key_count: i32,
     },
 
@@ -3544,7 +3546,8 @@ impl Insn {
             } => (*src, *target, *error_code, 0),
             Insn::Goto { target } => (0, *target, 0, 0),
             Insn::Gosub { return_reg, target } => (*return_reg, *target, 0, 0),
-            Insn::Return { return_reg } => (*return_reg, 0, 0, 0),
+            // P3 = 1: a register without an address falls through (BeginSubrtn).
+            Insn::Return { return_reg } => (*return_reg, 0, 1, 0),
             Insn::If {
                 src,
                 target,
@@ -3755,11 +3758,7 @@ impl Insn {
 
             // Blob/String
             Insn::Blob { len, dest } => (*len, *dest, 0, 0),
-            Insn::String {
-                len,
-                dest,
-                blob_reg,
-            } => (*len, *dest, *blob_reg, 0),
+            Insn::String { value, dest } => (value.len() as i32, *dest, 0, 0),
             Insn::Variable { param, dest } => (*param, *dest, 0, 0),
 
             // Null operations
@@ -3772,7 +3771,7 @@ impl Insn {
             Insn::NullRow { cursor } => (*cursor, 0, 0, 0),
 
             // Subroutines
-            Insn::BeginSubrtn { return_reg, target } => (*return_reg, *target, 0, 0),
+            Insn::BeginSubrtn { return_reg } => (0, *return_reg, 0, 0),
 
             // Seek/Search
             Insn::Found {
@@ -4042,21 +4041,19 @@ impl Insn {
                 rowset,
                 target,
                 value,
-                set_num,
-            } => (*rowset, *target, *value, *set_num as u16),
+                ..
+            } => (*rowset, *target, *value, 0),
 
             // Bloom filter operations
             Insn::FilterAdd {
-                filter,
-                key_start,
-                key_count,
-            } => (*filter, 0, *key_start, *key_count as u16),
+                filter, key_start, ..
+            } => (*filter, 0, *key_start, 0),
             Insn::Filter {
                 filter,
                 target,
                 key_start,
-                key_count,
-            } => (*filter, *target, *key_start, *key_count as u16),
+                ..
+            } => (*filter, *target, *key_start, 0),
 
             // Comparison
             Insn::ElseEq { target } => (0, *target, 0, 0),
@@ -4115,6 +4112,11 @@ impl Insn {
         match self {
             Insn::String8 { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
+            Insn::Filter { key_count, .. } | Insn::FilterAdd { key_count, .. } => {
+                Some(InsnP4::Int(*key_count))
+            }
+            Insn::RowSetTest { set_num, .. } => Some(InsnP4::Int(*set_num)),
+            Insn::String { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::HaltWithMessage { message, .. } => Some(InsnP4::String(message.clone())),
             Insn::Raw { p4: P4::Int(i), .. } => Some(InsnP4::Int(*i)),
             Insn::Raw {

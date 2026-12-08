@@ -30,6 +30,11 @@ enum Op {
     CountDown(i32, usize),
     /// `Gosub` to subroutine N.
     Call(usize),
+    /// Run subroutine N in line: emit the counter (so a wrong jump back shows
+    /// up as extra rows instead of a silent loop), `BeginSubrtn` (sets the
+    /// return register to NULL), its body, then `Return`, which falls through
+    /// because the register holds no address.
+    Inline(usize),
 }
 
 impl Op {
@@ -71,6 +76,7 @@ impl Op {
             Op::Goto(..) => "Goto",
             Op::CountDown(..) => "IfPos",
             Op::Call(..) => "Gosub",
+            Op::Inline(..) => "ResultRow",
         }
     }
 }
@@ -132,6 +138,7 @@ fn prog(g: &mut Source) -> Prog {
             4 => Op::Goto(t),
             5 => Op::CountDown(g.int(1i32..=3), t),
             6 if n_subs > 0 => Op::Call(g.index(n_subs)),
+            7 if n_subs > 0 => Op::Inline(g.index(n_subs)),
             _ => straight_op(g),
         };
         main.push(op);
@@ -218,6 +225,13 @@ fn interpret(p: &Prog) -> Vec<Option<i64>> {
                 }
                 false
             }
+            Op::Inline(s) => {
+                out.push(Some(counter));
+                for sop in &p.subs[*s] {
+                    straight(sop, &mut regs, &mut out);
+                }
+                false
+            }
             _ => {
                 straight(op, &mut regs, &mut out);
                 false
@@ -279,6 +293,16 @@ fn programs_match_model(p: Prog) {
         count: 3,
     });
     let first = 3; // after Init, the counter's Int64 and the Null
+    // Address of each main position: every op is one instruction, except
+    // Inline (ResultRow, BeginSubrtn, the body, Return).
+    let size = |op: &Op| match op {
+        Op::Inline(s) => 3 + p.subs[*s].len(),
+        _ => 1,
+    };
+    let mut at = vec![first];
+    for op in &p.main {
+        at.push(at.last().unwrap() + size(op));
+    }
     for (i, op) in p.main.iter().enumerate() {
         b.resolve_label(pos[i]);
         match op {
@@ -310,6 +334,21 @@ fn programs_match_model(p: Prog) {
                 return_reg: rets[*s],
                 target: subs[*s],
             }),
+            Op::Inline(s) => {
+                b.add(Insn::ResultRow {
+                    start: regs[0],
+                    count: 1,
+                });
+                b.add(Insn::BeginSubrtn {
+                    return_reg: rets[*s],
+                });
+                for sop in &p.subs[*s] {
+                    straight(&mut b, sop);
+                }
+                b.add(Insn::Return {
+                    return_reg: rets[*s],
+                })
+            }
             _ => {
                 straight(&mut b, op);
                 continue;
@@ -319,7 +358,7 @@ fn programs_match_model(p: Prog) {
     b.resolve_label(pos[p.main.len()]);
     b.add(Insn::Halt);
     let mut sub_addr = Vec::new();
-    let mut addr = first + p.main.len() + 1;
+    let mut addr = at[p.main.len()] + 1;
     for (s, body) in p.subs.iter().enumerate() {
         sub_addr.push(addr);
         b.resolve_label(subs[s]);
@@ -348,13 +387,13 @@ fn programs_match_model(p: Prog) {
     );
     assert_eq!(ins[0].opcode, "Init");
     for (i, op) in p.main.iter().enumerate() {
-        let at = &ins[first + i];
-        assert_eq!(at.opcode, op.opcode(), "opcode at {}", first + i);
+        let insn = &ins[at[i]];
+        assert_eq!(insn.opcode, op.opcode(), "opcode at {}", at[i]);
         if let Some(t) = op.target() {
-            assert_eq!(at.p2 as usize, first + t, "jump target of {op:?}");
+            assert_eq!(insn.p2 as usize, at[t], "jump target of {op:?}");
         }
         if let Op::Call(s) = op {
-            assert_eq!(at.p2 as usize, sub_addr[*s], "Gosub target");
+            assert_eq!(insn.p2 as usize, sub_addr[*s], "Gosub target");
         }
     }
 
@@ -369,7 +408,7 @@ fn programs_match_model(p: Prog) {
             Ok(StepResult::Done) => break,
             Err(e) => panic!("runtime error: {e}"),
         }
-        assert!(rows.len() <= 100_000, "runaway program");
+        assert!(rows.len() <= 10_000, "runaway program");
     }
     assert_eq!(rows, interpret(&p));
 }
