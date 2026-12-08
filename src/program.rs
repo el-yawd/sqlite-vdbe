@@ -579,6 +579,17 @@ pub struct Program {
 }
 
 impl Program {
+    /// Wrap a statement prepared from SQL text.
+    pub(crate) fn from_prepared(raw: *mut ffi::Vdbe, db: *mut ffi::sqlite3) -> Program {
+        Program {
+            raw,
+            db,
+            done: false,
+            instructions: Vec::new(),
+            _marker: PhantomData,
+        }
+    }
+
     /// Execute one step of the program
     ///
     /// Returns `Row` if a result row is available (retrieve with `column_*`),
@@ -697,6 +708,39 @@ impl Program {
             ffi::sqlite3_reset(self.raw as *mut ffi::sqlite3_stmt);
         }
         self.done = false;
+    }
+
+    /// Bind a value to the 1-based SQL parameter `idx` (`?1`, `?2`, ...)
+    ///
+    /// Only meaningful for statements created with [`crate::Connection::prepare`].
+    pub fn bind(&mut self, idx: i32, value: &Value) -> Result<()> {
+        let stmt = self.raw as *mut ffi::sqlite3_stmt;
+        let rc = unsafe {
+            match value {
+                Value::Null => ffi::sqlite3_bind_null(stmt, idx),
+                Value::Integer(i) => ffi::sqlite3_bind_int64(stmt, idx, *i),
+                Value::Real(r) => ffi::sqlite3_bind_double(stmt, idx, *r),
+                Value::Text(t) => ffi::sqlite3_bind_text(
+                    stmt,
+                    idx,
+                    t.as_ptr() as *const i8,
+                    t.len() as i32,
+                    ffi::SQLITE_TRANSIENT,
+                ),
+                Value::Blob(b) => ffi::sqlite3_bind_blob(
+                    stmt,
+                    idx,
+                    b.as_ptr() as *const std::ffi::c_void,
+                    b.len() as i32,
+                    ffi::SQLITE_TRANSIENT,
+                ),
+            }
+        };
+        if rc == ffi::SQLITE_OK {
+            Ok(())
+        } else {
+            Err(Error::from_code(rc))
+        }
     }
 
     /// Clear all bound parameters

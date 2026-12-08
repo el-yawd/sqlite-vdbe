@@ -57,6 +57,9 @@ pub const SQLITE_WARNING: c_int = 28;
 pub const SQLITE_ROW: c_int = 100;
 pub const SQLITE_DONE: c_int = 101;
 
+/// `SQLITE_TRANSIENT` destructor: SQLite makes its own copy of bound data.
+pub const SQLITE_TRANSIENT: isize = -1;
+
 // =============================================================================
 // Open flags
 // =============================================================================
@@ -175,6 +178,36 @@ unsafe extern "C" {
     pub fn sqlite3_finalize(pStmt: *mut sqlite3_stmt) -> c_int;
 
     pub fn sqlite3_clear_bindings(pStmt: *mut sqlite3_stmt) -> c_int;
+
+    pub fn sqlite3_prepare_v2(
+        db: *mut sqlite3,
+        zSql: *const c_char,
+        nByte: c_int,
+        ppStmt: *mut *mut sqlite3_stmt,
+        pzTail: *mut *const c_char,
+    ) -> c_int;
+
+    pub fn sqlite3_bind_null(pStmt: *mut sqlite3_stmt, i: c_int) -> c_int;
+
+    pub fn sqlite3_bind_int64(pStmt: *mut sqlite3_stmt, i: c_int, v: i64) -> c_int;
+
+    pub fn sqlite3_bind_double(pStmt: *mut sqlite3_stmt, i: c_int, v: f64) -> c_int;
+
+    pub fn sqlite3_bind_text(
+        pStmt: *mut sqlite3_stmt,
+        i: c_int,
+        z: *const c_char,
+        n: c_int,
+        destructor: isize,
+    ) -> c_int;
+
+    pub fn sqlite3_bind_blob(
+        pStmt: *mut sqlite3_stmt,
+        i: c_int,
+        z: *const c_void,
+        n: c_int,
+        destructor: isize,
+    ) -> c_int;
 
     // =========================================================================
     // Column access

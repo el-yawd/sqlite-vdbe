@@ -8,7 +8,7 @@ use std::sync::Once;
 
 use crate::error::{Error, Result};
 use crate::ffi;
-use crate::program::ProgramBuilder;
+use crate::program::{Program, ProgramBuilder};
 
 /// Ensures SQLite is initialized exactly once before any connection is opened.
 static SQLITE_INIT: Once = Once::new();
@@ -152,6 +152,48 @@ impl Connection {
     /// ```
     pub fn new_program(&mut self) -> Result<ProgramBuilder> {
         ProgramBuilder::new(self.raw)
+    }
+
+    /// Prepare a SQL statement (only the first statement in `sql` is used)
+    ///
+    /// The result is a [`Program`] that can be bound with [`Program::bind`],
+    /// stepped and read like any VDBE program. This is useful for comparing a
+    /// hand-built program with what SQLite's own compiler produces.
+    ///
+    /// ```no_run
+    /// use sqlite_vdbe::{Connection, StepResult, Value};
+    ///
+    /// let conn = Connection::open_in_memory()?;
+    /// let mut stmt = conn.prepare("SELECT ?1 + ?2")?;
+    /// stmt.bind(1, &Value::Integer(40))?;
+    /// stmt.bind(2, &Value::Integer(2))?;
+    /// assert_eq!(stmt.step()?, StepResult::Row);
+    /// assert_eq!(stmt.column_value(0), Value::Integer(42));
+    /// # Ok::<(), sqlite_vdbe::Error>(())
+    /// ```
+    pub fn prepare(&self, sql: &str) -> Result<Program> {
+        let c_sql = CString::new(sql)?;
+        let mut stmt: *mut ffi::sqlite3_stmt = ptr::null_mut();
+        let rc = unsafe {
+            ffi::sqlite3_prepare_v2(self.raw, c_sql.as_ptr(), -1, &mut stmt, ptr::null_mut())
+        };
+        if rc != ffi::SQLITE_OK {
+            if !stmt.is_null() {
+                unsafe { ffi::sqlite3_finalize(stmt) };
+            }
+            return Err(Error::from_code_with_message(
+                rc,
+                self.last_error().unwrap_or_default(),
+            ));
+        }
+        if stmt.is_null() {
+            // Empty SQL (only whitespace or comments)
+            return Err(Error::from_code_with_message(
+                ffi::SQLITE_MISUSE,
+                "empty SQL statement".to_string(),
+            ));
+        }
+        Ok(Program::from_prepared(stmt as *mut ffi::Vdbe, self.raw))
     }
 
     /// Get the last error message from the connection
