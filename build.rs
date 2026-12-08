@@ -50,7 +50,12 @@ fn main() {
             .define("SQLITE_ENABLE_FTS5", None)
             .define("SQLITE_ENABLE_RTREE", None)
             .define("SQLITE_ENABLE_JSON1", None)
-            .define("SQLITE_THREADSAFE", Some("0"))
+            // Multi-thread mode: each connection may only be used by one thread at
+            // a time (`Connection` is !Send/!Sync), but separate connections on
+            // separate threads are safe. With 0, SQLite's global state (init,
+            // allocator, page cache) is unsynchronized, so safe code that opens
+            // connections on two threads (e.g. parallel `cargo test`) is UB.
+            .define("SQLITE_THREADSAFE", Some("2"))
             .define("SQLITE_OMIT_DEPRECATED", None)
             .define("SQLITE_DQS", Some("0"))
             .warnings(false);
