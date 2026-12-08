@@ -283,12 +283,12 @@ impl ProgramBuilder {
     ///
     /// [`finish`]: ProgramBuilder::finish
     pub fn add_with_comment(&mut self, insn: Insn, comment: &str) -> Address {
-        if let Insn::Real { value, dest } = insn {
-            if value.is_nan() {
-                // SQLite has no NaN (sqlite3_bind_double gives NULL), and
-                // OP_Real must not hold one.
-                return self.add_with_comment(Insn::Null { dest, count: 0 }, comment);
-            }
+        if let Insn::Real { value, dest } = insn
+            && value.is_nan()
+        {
+            // SQLite has no NaN (sqlite3_bind_double gives NULL), and
+            // OP_Real must not hold one.
+            return self.add_with_comment(Insn::Null { dest, count: 0 }, comment);
         }
         if let Some(reason) = insn.invalid() {
             // SQLite would read out of bounds. Keep the addresses right with
@@ -310,12 +310,12 @@ impl ProgramBuilder {
         let mut opcode = insn.raw_opcode() as i32;
         let (mut p1, p2, p3, p5) = insn.operands();
         let mut name = insn.name().to_string();
-        if let Insn::String8 { value, .. } = &insn {
-            if value.contains('\0') {
-                opcode = RawOpcode::String as i32;
-                p1 = value.len() as i32;
-                name = "String".to_string();
-            }
+        if let Insn::String8 { value, .. } = &insn
+            && value.contains('\0')
+        {
+            opcode = RawOpcode::String as i32;
+            p1 = value.len() as i32;
+            name = "String".to_string();
         }
 
         // Get P4 string representation for display

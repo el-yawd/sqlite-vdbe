@@ -108,11 +108,8 @@ fn test_multiple_rows() {
     let mut program = builder.finish(1).expect("Failed to finish program");
 
     let mut results = Vec::new();
-    loop {
-        match program.step().expect("Failed to step") {
-            StepResult::Row => results.push(program.column_int(0)),
-            StepResult::Done => break,
-        }
+    while let StepResult::Row = program.step().expect("Failed to step") {
+        results.push(program.column_int(0));
     }
 
     assert_eq!(results, vec![1, 2, 3]);
@@ -1354,6 +1351,7 @@ fn test_ifnotzero_instruction() {
 #[test]
 fn test_all_comparisons() {
     // Test each comparison individually to avoid register ordering issues
+    #[allow(clippy::too_many_arguments)]
     fn test_cmp(
         a: i32,
         b: i32,
@@ -1881,7 +1879,7 @@ fn test_real_values() {
     let r2 = builder.alloc_register();
 
     builder.add(Insn::Real {
-        value: 3.14159,
+        value: 3.375,
         dest: r1,
     });
     builder.add(Insn::Real {
@@ -1899,7 +1897,7 @@ fn test_real_values() {
     assert_eq!(program.step().unwrap(), StepResult::Row);
     let v1 = program.column_value(0);
     let v2 = program.column_value(1);
-    assert!((v1.as_real().unwrap() - 3.14159).abs() < 0.00001);
+    assert!((v1.as_real().unwrap() - 3.375).abs() < 0.00001);
     assert!((v2.as_real().unwrap() - (-2.5)).abs() < 0.00001);
 }
 
@@ -2166,7 +2164,7 @@ fn test_many_registers() {
     for i in 1..10 {
         let _ = builder.alloc_register();
         builder.add(Insn::Integer {
-            value: i as i32,
+            value: i,
             dest: first_reg + i,
         });
     }
@@ -2232,7 +2230,7 @@ fn test_value_type_conversions() {
     assert_eq!(v.as_integer(), Some(42));
     assert!((v.as_real().unwrap() - 42.0).abs() < 0.001);
 
-    let v: Value = 3.14f64.into();
+    let v: Value = 3.75f64.into();
     assert_eq!(v.as_integer(), Some(3)); // Truncates
 
     let v: Value = "123".into();
@@ -2249,7 +2247,7 @@ fn test_value_type_conversions() {
 fn test_value_to_string_lossy() {
     assert_eq!(Value::Null.to_string_lossy(), "NULL");
     assert_eq!(Value::Integer(42).to_string_lossy(), "42");
-    assert_eq!(Value::Real(3.14).to_string_lossy(), "3.14");
+    assert_eq!(Value::Real(3.75).to_string_lossy(), "3.75");
     assert_eq!(Value::Text("hello".to_string()).to_string_lossy(), "hello");
     assert_eq!(Value::Blob(vec![0xDE, 0xAD]).to_string_lossy(), "X'DEAD'");
 }
@@ -2400,11 +2398,8 @@ fn test_fibonacci_sequence() {
     let expected = vec![0, 1, 1, 2, 3, 5, 8, 13, 21, 34];
     let mut results = Vec::new();
 
-    loop {
-        match program.step().unwrap() {
-            StepResult::Row => results.push(program.column_int(0)),
-            StepResult::Done => break,
-        }
+    while let StepResult::Row = program.step().unwrap() {
+        results.push(program.column_int(0));
     }
 
     assert_eq!(results, expected);
@@ -2838,14 +2833,9 @@ fn test_many_result_rows() {
     let mut program = builder.finish(1).expect("Failed to finish program");
 
     let mut count = 0;
-    loop {
-        match program.step().unwrap() {
-            StepResult::Row => {
-                assert_eq!(program.column_int(0), count);
-                count += 1;
-            }
-            StepResult::Done => break,
-        }
+    while let StepResult::Row = program.step().unwrap() {
+        assert_eq!(program.column_int(0), count);
+        count += 1;
     }
 
     assert_eq!(count, num_rows);
@@ -3619,7 +3609,7 @@ fn test_pagecount() {
     assert_eq!(program.step().unwrap(), StepResult::Row);
     // New in-memory database has 0 or 1 pages
     let pages = program.column_int(0);
-    assert!(pages >= 0 && pages <= 1);
+    assert!((0..=1).contains(&pages));
 }
 
 // ============================================================================

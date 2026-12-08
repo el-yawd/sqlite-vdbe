@@ -38,10 +38,10 @@ fn main() -> sqlite_vdbe::Result<()> {
     // Execute
     let mut program = builder.finish(1)?;
 
-    if let StepResult::Row = program.step()? {
-        if let Some(text) = program.column_text(0) {
-            println!("Result: {}", text);
-        }
+    if let StepResult::Row = program.step()?
+        && let Some(text) = program.column_text(0)
+    {
+        println!("Result: {}", text);
     }
 
     Ok(())

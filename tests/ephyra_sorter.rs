@@ -193,7 +193,7 @@ fn check_sort(c: SortCase) {
     for (i, r) in c.rows.iter().enumerate() {
         let back = by_index[i].as_ref().expect("a row is missing");
         assert!(
-            common::same_rows(&[back.clone()], &[r.clone()]),
+            common::same_rows(std::slice::from_ref(back), std::slice::from_ref(r)),
             "row {i} changed: {r:?} -> {back:?}"
         );
     }
