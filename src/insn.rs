@@ -565,6 +565,19 @@ pub enum Insn {
         on_error: i32,
     },
 
+    /// Exit immediately with an error code and an error message (Halt with P4).
+    ///
+    /// This is `Halt P1=error_code P2=on_error P4=message`. The message is
+    /// reported by `Program::step()` as the error message.
+    HaltWithMessage {
+        /// Error code (e.g. SQLITE_ERROR)
+        error_code: i32,
+        /// What to do on error (0=nothing, 1=fail, 2=abort, 3=rollback)
+        on_error: i32,
+        /// Error message
+        message: String,
+    },
+
     /// Check the value in register P3. If it is NULL then Halt using parameter
     /// P1, P2, and P4 as if this were a Halt instruction. If the value in
     /// register P3 is not NULL, then this routine is a no-op. The P5 parameter
@@ -3105,7 +3118,9 @@ impl Insn {
             Insn::Move { .. } => RawOpcode::Move as u8,
             Insn::IntCopy { .. } => RawOpcode::IntCopy as u8,
 
-            Insn::Halt | Insn::HaltWithError { .. } => RawOpcode::Halt as u8,
+            Insn::Halt | Insn::HaltWithError { .. } | Insn::HaltWithMessage { .. } => {
+                RawOpcode::Halt as u8
+            }
             Insn::HaltIfNull { .. } => RawOpcode::HaltIfNull as u8,
             Insn::Goto { .. } => RawOpcode::Goto as u8,
             Insn::Gosub { .. } => RawOpcode::Gosub as u8,
@@ -3392,6 +3407,11 @@ impl Insn {
             Insn::HaltWithError {
                 error_code,
                 on_error,
+            } => (*error_code, *on_error, 0, 0),
+            Insn::HaltWithMessage {
+                error_code,
+                on_error,
+                ..
             } => (*error_code, *on_error, 0, 0),
             Insn::HaltIfNull {
                 src,
@@ -3948,6 +3968,7 @@ impl Insn {
             Insn::Real { value, .. } => Some(InsnP4::Real(*value)),
             Insn::String8 { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
+            Insn::HaltWithMessage { message, .. } => Some(InsnP4::String(message.clone())),
             Insn::Raw { p4: P4::Int(i), .. } => Some(InsnP4::Int(*i)),
             Insn::Raw {
                 p4: P4::String(s), ..
@@ -3983,6 +4004,7 @@ impl Insn {
             Insn::IntCopy { .. } => "IntCopy",
             Insn::Halt => "Halt",
             Insn::HaltWithError { .. } => "Halt",
+            Insn::HaltWithMessage { .. } => "Halt",
             Insn::HaltIfNull { .. } => "HaltIfNull",
             Insn::Goto { .. } => "Goto",
             Insn::Gosub { .. } => "Gosub",
