@@ -28,7 +28,8 @@ SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
 - `Error::InvalidInsn` and `Error::Function`, returned by `finish` for
   malformed instructions (an empty affinity list, overlapping registers, a
   `Column` past its cursor's columns, a `Variable` outside 1..=32766, a
-  `SeekScan` without a `SeekGE`, ...).
+  `SeekScan` without a `SeekGE`, a register or cursor the builder did not
+  allocate, a `Move` of 0 or overlapping registers, ...).
 - `Program::instructions` lists the program as SQLite's `EXPLAIN` does.
 - Typed handles `Reg`, `Cursor` and `Label`, made only by a builder
   (`alloc_register(s)`, `alloc_cursor`, `make_label`, and the new
@@ -44,6 +45,8 @@ SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
 - Breaking: every register, cursor and jump target field of `Insn` takes a
   `Reg`, `Cursor` or `Label` instead of an `i32`; `Address` keeps its number
   private (`Address::index`). `Cast` takes an `Affinity`.
+- Breaking: `Copy` and `Move` take the number of registers (`count` ≥ 1);
+  `Copy` copied one register more than `count`.
 - Breaking: `Program::column_type` returns `ValueType`;
   `Connection::open_with_flags` takes `OpenFlags`.
 - `Insn`, `Error`, `RawOpcode`, `Affinity` and `Collation` are

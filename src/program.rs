@@ -149,6 +149,9 @@ pub struct ProgramBuilder {
     tracked_open_addrs: std::collections::HashSet<i32>,
     /// `Column`s added: (cursor, column).
     column_reads: Vec<(i32, i32)>,
+    /// Per instruction added: its name, the last register and the highest
+    /// cursor it uses (0 and -1 for none), checked in `finish`.
+    handle_uses: Vec<(&'static str, i32, i32)>,
     /// The aggregate (lowercase name, argument count) each accumulator
     /// register belongs to.
     accumulators: std::collections::HashMap<i32, (String, i32)>,
@@ -179,6 +182,7 @@ impl ProgramBuilder {
             cursor_dups: Vec::new(),
             tracked_open_addrs: std::collections::HashSet::new(),
             column_reads: Vec::new(),
+            handle_uses: Vec::new(),
             accumulators: std::collections::HashMap::new(),
             _marker: PhantomData,
         })
@@ -287,6 +291,16 @@ impl ProgramBuilder {
                 reason,
             });
             return self.add_with_comment(Insn::Noop, comment);
+        }
+        let (regs, cursors) = insn.handles();
+        let last_reg = regs
+            .iter()
+            .map(|&(r, n)| r.0 + n.max(1) - 1)
+            .max()
+            .unwrap_or(0);
+        let max_cursor = cursors.iter().map(|c| c.0).max().unwrap_or(-1);
+        if last_reg > 0 || max_cursor >= 0 {
+            self.handle_uses.push((insn.name(), last_reg, max_cursor));
         }
         if let Some(addr) = self.add_function_call(&insn, comment) {
             return addr;
@@ -792,6 +806,28 @@ impl ProgramBuilder {
         Ok(())
     }
 
+    /// Every register and cursor an instruction uses must be one this builder
+    /// allocated: SQLite indexes its register and cursor arrays with them
+    /// unchecked. (A handle from another builder, or a register run past
+    /// the end of an allocation, would read or write out of bounds.)
+    fn check_handles(&self) -> Result<()> {
+        for &(insn, last_reg, max_cursor) in &self.handle_uses {
+            if last_reg >= self.next_register {
+                return Err(Error::InvalidInsn {
+                    insn,
+                    reason: "uses a register this builder did not allocate",
+                });
+            }
+            if max_cursor >= self.next_cursor {
+                return Err(Error::InvalidInsn {
+                    insn,
+                    reason: "uses a cursor this builder did not allocate",
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// SQLite reads the op after a `SeekScan` as its `SeekGE`, and compares
     /// with that cursor's KeyInfo. Check it is a `SeekGE` on an index cursor.
     fn check_seek_scans(&self) -> Result<()> {
@@ -853,6 +889,7 @@ impl ProgramBuilder {
         if let Some(e) = self.deferred_error.take() {
             return Err(e);
         }
+        self.check_handles()?;
         self.check_seek_scans()?;
         self.check_cursors()?;
         unsafe {

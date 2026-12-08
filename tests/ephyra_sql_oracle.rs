@@ -345,7 +345,7 @@ fn emit(b: &mut ProgramBuilder, e: &Expr, sql: &mut String, params: &mut Vec<V>)
                     b.add(Insn::Copy {
                         src,
                         dest,
-                        count: 0,
+                        count: 1,
                     });
                     b.add(Insn::Cast {
                         src: dest,

@@ -16,6 +16,12 @@ const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
 /// The instructions under test, by name.
 const KINDS: &[&str] = &[
     "Affinity",
+    // Move of 0 registers (SQLite's loop would wrap around).
+    "MoveZero",
+    // An Integer into a register far past this builder's 8.
+    "ForeignReg",
+    // A cursor this builder never allocated.
+    "ForeignCursor",
     // Column past the 1 column of an ephemeral table with a row.
     "ColumnPast",
     // Column on cursor 0, never opened.
@@ -85,8 +91,43 @@ impl Handles {
     }
 }
 
+/// A register (`n` from 1) or cursor (`n` from 0) from another builder.
+fn foreign_reg(n: i32) -> Reg {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    b.alloc_registers(n) + (n - 1)
+}
+
+fn foreign_cursor(n: i32) -> Cursor {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    (0..=n).map(|_| b.alloc_cursor()).last().unwrap()
+}
+
 fn insn(c: &Case, h: &Handles) -> Insn {
     let [a, b, d] = c.regs;
+    match KINDS[c.kind] {
+        "MoveZero" => {
+            return Insn::Move {
+                src: h.reg(a),
+                dest: h.reg(b),
+                count: 0,
+            };
+        }
+        "ForeignReg" => {
+            return Insn::Integer {
+                value: 7,
+                dest: foreign_reg(1000 * a),
+            };
+        }
+        "ForeignCursor" => {
+            return Insn::OpenEphemeral {
+                cursor: foreign_cursor(1000 * a),
+                num_columns: 1,
+            };
+        }
+        _ => {}
+    }
     let column = a;
     let (a, b, d) = (h.reg(a), h.reg(b), h.reg(d));
     let n = c.count;
