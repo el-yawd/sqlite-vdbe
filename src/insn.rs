@@ -1923,9 +1923,16 @@ pub enum Insn {
         dest: i32,
     },
 
-    /// Transfer the values of bound parameter P1 into register P2.
+    /// Copy the value bound to parameter `param` (`Program::bind`) into
+    /// register `dest`; NULL if none is bound. The program has as many
+    /// parameters as the highest `param`. [`finish`] returns
+    /// [`Error::InvalidInsn`] for a `param` outside 1..=32766 (SQLite's
+    /// limit), which SQLite would read out of bounds.
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::InvalidInsn`]: crate::Error::InvalidInsn
     Variable {
-        /// Parameter number (1-based)
+        /// Parameter number, 1..=32766
         param: i32,
         /// Destination register
         dest: i32,
@@ -4114,6 +4121,9 @@ impl Insn {
             } if (*args..*args + *num_args).contains(dest) => {
                 Some("writes its result into one of its argument registers")
             }
+            Insn::Variable { param, .. } if !(1..=MAX_VARIABLE_NUMBER).contains(param) => {
+                Some("reads a parameter outside 1..=32766")
+            }
             Insn::AggValue { accum, dest, .. } if accum == dest => {
                 Some("writes its value into the accumulator")
             }
@@ -4126,6 +4136,10 @@ impl Insn {
         }
     }
 }
+
+/// SQLite's limit on parameter numbers (`SQLITE_MAX_VARIABLE_NUMBER`); it
+/// stores the parameter count in a 16-bit integer.
+const MAX_VARIABLE_NUMBER: i32 = 32766;
 
 /// The affinity string SQLite expects in P4: one character per affinity.
 fn affinity_string(affinities: &[Affinity]) -> String {

@@ -30,6 +30,8 @@ const KINDS: &[&str] = &[
     "IdxDelete",
     // SQLite clears the column cache of cursor P3.
     "SorterData",
+    // A parameter number outside SQLite's range.
+    "Variable",
 ];
 
 /// Aggregates with 0, 1 and 2 arguments.
@@ -77,6 +79,10 @@ fn insn(c: &Case) -> Insn {
             lhs: a,
             rhs: b,
             key_info: KeyInfo::new(n as usize),
+        },
+        "Variable" => Insn::Variable {
+            param: [0, -1, 32767, 40000, 65536][a as usize % 5],
+            dest: d,
         },
         // On a sorted sorter at cursor 1, with cursor 0 never opened.
         "SorterData" => Insn::SorterData {
