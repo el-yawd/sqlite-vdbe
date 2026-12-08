@@ -2,3 +2,6 @@ target/
 **/build/
 .claude/
 Cargo.lock
+
+# ephyra run artifacts (regressions are replayed locally)
+.ephyra/
