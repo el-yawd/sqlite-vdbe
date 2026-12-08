@@ -415,15 +415,24 @@ impl ProgramBuilder {
         p4: &str,
     ) -> Result<Address> {
         let c_str = CString::new(p4)?;
+        // SQLite frees P4_DYNAMIC strings with sqlite3_free, so the copy must be
+        // allocated with sqlite3_malloc (a Rust-owned CString would be freed
+        // twice, by Rust and by SQLite).
+        let bytes = c_str.as_bytes_with_nul();
         let addr = unsafe {
+            let ptr = ffi::sqlite3_malloc(bytes.len() as i32);
+            if ptr.is_null() {
+                return Err(Error::AllocationFailed);
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
             ffi::sqlite3VdbeAddOp4(
                 self.raw,
                 op as i32,
                 p1,
                 p2,
                 p3,
-                c_str.as_ptr(),
-                ffi::P4_DYNAMIC, // SQLite will take ownership and free
+                ptr as *const i8,
+                ffi::P4_DYNAMIC, // SQLite takes ownership and frees
             )
         };
         Ok(Address(addr))
