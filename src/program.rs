@@ -603,6 +603,17 @@ impl Program {
                 Ok(StepResult::Done)
             }
             _ => {
+                // Statements not prepared with SQLITE_PREPARE_SAVESQL (which
+                // includes every program built with ProgramBuilder) only copy
+                // the error code and message (e.g. from a Halt with P4) to the
+                // connection on reset. Reset now so the real error is reported.
+                let reset_rc = unsafe { ffi::sqlite3_reset(self.raw as *mut ffi::sqlite3_stmt) };
+                let rc = if reset_rc != ffi::SQLITE_OK {
+                    reset_rc
+                } else {
+                    rc
+                };
+                self.done = true;
                 // Get error message from connection
                 let msg = unsafe {
                     let err = ffi::sqlite3_errmsg(self.db);
