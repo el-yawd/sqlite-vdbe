@@ -28,6 +28,7 @@ use std::marker::PhantomData;
 
 use crate::error::{Error, Result};
 use crate::ffi;
+use crate::handles::{Cursor, Label, Reg};
 use crate::insn::{Insn, InsnP4, RawOpcode};
 use crate::key_info::{Collation, KeyInfo};
 use crate::value::{Value, ValueType};
@@ -35,13 +36,13 @@ use crate::value::{Value, ValueType};
 /// Address of an instruction in the VDBE program
 ///
 /// Addresses are 0-based indices into the opcode array.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Address(pub i32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Address(i32);
 
 impl Address {
-    /// Get the raw address value
-    #[inline]
-    pub fn raw(&self) -> i32 {
+    /// The instruction's index in the program (0 is the `Init` every
+    /// program starts with).
+    pub const fn index(self) -> i32 {
         self.0
     }
 }
@@ -183,32 +184,24 @@ impl ProgramBuilder {
         })
     }
 
-    /// Allocate a register and return its index
-    ///
-    /// Registers are 1-based (register 0 is reserved).
-    pub fn alloc_register(&mut self) -> i32 {
-        let reg = self.next_register;
-        self.next_register += 1;
-        reg
+    /// Allocate a register. Every register starts as NULL.
+    pub fn alloc_register(&mut self) -> Reg {
+        self.alloc_registers(1)
     }
 
-    /// Allocate multiple consecutive registers
-    ///
-    /// Returns the index of the first register. The allocated registers
-    /// are `first..first+count`.
-    pub fn alloc_registers(&mut self, count: i32) -> i32 {
+    /// Allocate `count` consecutive registers and return the first: the
+    /// others are `first + 1` to `first + (count - 1)`.
+    pub fn alloc_registers(&mut self, count: i32) -> Reg {
         let first = self.next_register;
-        self.next_register += count;
-        first
+        self.next_register += count.max(0);
+        Reg(first)
     }
 
-    /// Allocate a cursor slot and return its index
-    ///
-    /// Cursors are 0-based.
-    pub fn alloc_cursor(&mut self) -> i32 {
+    /// Allocate a cursor. Open it with an `Open*` instruction.
+    pub fn alloc_cursor(&mut self) -> Cursor {
         let cursor = self.next_cursor;
         self.next_cursor += 1;
-        cursor
+        Cursor(cursor)
     }
 
     /// Get the number of registers allocated so far
@@ -300,7 +293,7 @@ impl ProgramBuilder {
         }
         if let Insn::OpenEphemeralIndex { cursor, .. } | Insn::OpenAutoindex { cursor, .. } = &insn
         {
-            self.index_cursors.insert(*cursor);
+            self.index_cursors.insert(cursor.0);
         }
         self.track_cursors(&insn);
         let mut opcode = insn.raw_opcode() as i32;
@@ -449,7 +442,7 @@ impl ProgramBuilder {
                 args,
                 num_args,
                 dest,
-            } => (name, *num_args, 0, *args, *dest, None),
+            } => (name, *num_args, 0, args.0, dest.0, None),
             Insn::AggStep {
                 name,
                 args,
@@ -461,24 +454,25 @@ impl ProgramBuilder {
                 args,
                 num_args,
                 accum,
-            } => (name, *num_args, 0, *args, *accum, Some(*accum)),
+            } => (name, *num_args, 0, args.0, accum.0, Some(accum.0)),
             Insn::AggFinal {
                 name,
                 num_args,
                 accum,
-            } => (name, *num_args, *accum, 0, 0, Some(*accum)),
+            } => (name, *num_args, accum.0, 0, 0, Some(accum.0)),
             Insn::AggValue {
                 name,
                 num_args,
                 accum,
                 dest,
-            } => (name, *num_args, *accum, 0, *dest, Some(*accum)),
+            } => (name, *num_args, accum.0, 0, dest.0, Some(accum.0)),
             Insn::CollSeq { dest, collation } => {
+                let dest = dest.map_or(0, |r| r.0);
                 let before = unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) };
                 let addr = unsafe {
                     ffi::sqlite3_vdbe_add_collseq(
                         self.raw,
-                        *dest,
+                        dest,
                         collation_name(*collation).as_ptr(),
                     )
                 };
@@ -489,7 +483,7 @@ impl ProgramBuilder {
                 self.record(
                     before,
                     insn,
-                    *dest,
+                    dest,
                     0,
                     0,
                     collation.name().to_string(),
@@ -608,31 +602,26 @@ impl ProgramBuilder {
         Address(addr)
     }
 
-    /// Make the instruction at `addr` jump to the current position
-    ///
-    /// This is useful for patching forward jumps after the target is known.
-    pub fn jump_here(&mut self, addr: Address) {
+    /// Make a label for a place not added yet (a forward jump). Fix it with
+    /// [`resolve_label`](Self::resolve_label) before [`finish`](Self::finish).
+    pub fn make_label(&mut self) -> Label {
+        Label(unsafe { ffi::sqlite3_vdbe_make_label(self.raw) })
+    }
+
+    /// Fix `label` to the next instruction added: every jump to it jumps
+    /// there.
+    pub fn resolve_label(&mut self, label: Label) {
         unsafe {
-            ffi::sqlite3VdbeJumpHere(self.raw, addr.0);
+            ffi::sqlite3_vdbe_resolve_label(self.raw, label.0);
         }
     }
 
-    /// Create a label for forward jumps
-    ///
-    /// Labels are negative numbers that get resolved to actual addresses
-    /// when `resolve_label()` is called.
-    pub fn make_label(&mut self) -> i32 {
-        unsafe { ffi::sqlite3_vdbe_make_label(self.raw) }
-    }
-
-    /// Resolve a label to the current address
-    ///
-    /// After this call, any instructions that jump to the label will
-    /// jump to the current position.
-    pub fn resolve_label(&mut self, label: i32) {
-        unsafe {
-            ffi::sqlite3_vdbe_resolve_label(self.raw, label);
-        }
+    /// A label for the next instruction added, for jumping back to it (the
+    /// top of a loop).
+    pub fn label_here(&mut self) -> Label {
+        let label = self.make_label();
+        self.resolve_label(label);
+        label
     }
 
     /// Get the number of opcodes currently in the program
@@ -678,11 +667,11 @@ impl ProgramBuilder {
                 cursor,
                 num_columns,
                 ..
-            } => Some((*cursor, table(*num_columns, false))),
+            } => Some((cursor.0, table(*num_columns, false))),
             Insn::OpenEphemeral {
                 cursor,
                 num_columns,
-            } => Some((*cursor, table(*num_columns, true))),
+            } => Some((cursor.0, table(*num_columns, true))),
             Insn::OpenReadIndex {
                 cursor, key_info, ..
             }
@@ -691,13 +680,13 @@ impl ProgramBuilder {
             }
             | Insn::ReopenIdx {
                 cursor, key_info, ..
-            } => Some((*cursor, table(key_info.num_columns(), false))),
+            } => Some((cursor.0, table(key_info.num_columns(), false))),
             Insn::OpenEphemeralIndex { cursor, key_info }
             | Insn::OpenAutoindex { cursor, key_info } => {
-                Some((*cursor, table(key_info.num_columns(), true)))
+                Some((cursor.0, table(key_info.num_columns(), true)))
             }
             Insn::SorterOpen { cursor, .. } => Some((
-                *cursor,
+                cursor.0,
                 CursorOpen {
                     columns: None,
                     ephemeral: false,
@@ -707,13 +696,13 @@ impl ProgramBuilder {
                 cursor,
                 orig_cursor,
             } => {
-                self.cursor_dups.push((*cursor, *orig_cursor));
+                self.cursor_dups.push((cursor.0, orig_cursor.0));
                 self.tracked_open_addrs
                     .insert(unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) });
                 None
             }
             Insn::Column { cursor, column, .. } => {
-                self.column_reads.push((*cursor, *column));
+                self.column_reads.push((cursor.0, *column));
                 None
             }
             _ => None,
@@ -897,9 +886,9 @@ impl ProgramBuilder {
         }
 
         // The listing is built from SQLite's own opcode array, which includes
-        // the `Init` at address 0 that `sqlite3VdbeCreate` adds, ops added with
-        // the legacy `add_op*` methods, resolved jump labels and later changes
-        // such as `change_p5` or `jump_here`. P4 text and comments come from
+        // the `Init` at address 0 that `sqlite3VdbeCreate` adds, ops the
+        // crate adds itself (a CollSeq before a function, the register setup
+        // block) and resolved jump labels. P4 text and comments come from
         // the records `add_with_comment` kept, matched by address.
         let mut recorded: std::collections::HashMap<i32, InsnRecord> = self
             .record_addrs

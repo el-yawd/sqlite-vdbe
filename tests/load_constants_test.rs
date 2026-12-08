@@ -1,9 +1,9 @@
 //! `Int64` and `Real` carry their value in P1 (low 32 bits) and P3 (high 32
 //! bits). Check that every bit pattern survives the round trip.
 
-use sqlite_vdbe::{Connection, Insn, StepResult, Value};
+use sqlite_vdbe::{Connection, Insn, Reg, StepResult, Value};
 
-fn load(insn: impl Fn(i32) -> Insn) -> Value {
+fn load(insn: impl Fn(Reg) -> Insn) -> Value {
     let mut conn = Connection::open_in_memory().unwrap();
     let mut b = conn.new_program().unwrap();
     let r = b.alloc_register();

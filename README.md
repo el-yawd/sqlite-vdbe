@@ -95,14 +95,16 @@ Insn::Lt {
 }
 ```
 
-### Forward Jumps
+### Jumps
 
-Use `jump_here()` to patch forward jumps:
+Jump targets are labels: `make_label()` for a forward jump (fixed later with
+`resolve_label`), `label_here()` for a backward one:
 
 ```rust
-let jump_addr = builder.add(Insn::Goto { target: 0 });
+let skip = builder.make_label();
+builder.add(Insn::Goto { target: skip });
 builder.add(Insn::Integer { value: 999, dest: r1 }); // Skipped
-builder.jump_here(jump_addr); // Patch jump to here
+builder.resolve_label(skip);
 builder.add(Insn::Integer { value: 42, dest: r1 });  // Executed
 ```
 

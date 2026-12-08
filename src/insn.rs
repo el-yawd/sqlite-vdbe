@@ -30,6 +30,7 @@
 //! # Ok::<(), sqlite_vdbe::Error>(())
 //! ```
 
+use crate::handles::{Cursor, Label, Reg};
 use crate::key_info::{Collation, KeyInfo};
 
 /// Raw opcode values from SQLite's opcodes.h
@@ -374,7 +375,7 @@ pub enum Insn {
         /// The integer value to store
         value: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Write a 64-bit integer into register P2.
@@ -385,7 +386,7 @@ pub enum Insn {
         /// The integer value to store (in P1 and P3)
         value: i64,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Write a 64-bit floating-point value into register P2.
@@ -399,7 +400,7 @@ pub enum Insn {
         /// The floating-point value to store (in P1 and P3)
         value: f64,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// P4 points to a nul terminated UTF-8 string. This opcode is transformed
@@ -410,7 +411,7 @@ pub enum Insn {
         /// The string value to store (in P4)
         value: String,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Write a NULL into registers P2. If P3 greater than P2, then also write
@@ -423,7 +424,7 @@ pub enum Insn {
     /// Eq.
     Null {
         /// First register to set to NULL
-        dest: i32,
+        dest: Reg,
         /// Number of consecutive registers to set (default 1)
         count: i32,
     },
@@ -435,11 +436,11 @@ pub enum Insn {
     /// result in register P3. If either input is NULL, the result is NULL.
     Add {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Subtract the value in register P1 from the value in register P2 and
@@ -447,22 +448,22 @@ pub enum Insn {
     /// NULL.
     Subtract {
         /// Left operand register (minuend)
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register (subtrahend)
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Multiply the value in register P1 by the value in register P2 and store
     /// the result in register P3. If either input is NULL, the result is NULL.
     Multiply {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Divide the value in register P1 by the value in register P2 and store
@@ -471,11 +472,11 @@ pub enum Insn {
     /// NULL.
     Divide {
         /// Dividend register (numerator)
-        lhs: i32,
+        lhs: Reg,
         /// Divisor register (denominator)
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Compute the remainder after integer register P2 is divided by register
@@ -483,11 +484,11 @@ pub enum Insn {
     /// zero the result is NULL. If either operand is NULL, the result is NULL.
     Remainder {
         /// Dividend register
-        lhs: i32,
+        lhs: Reg,
         /// Divisor register
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Add the text in register P1 onto the end of the text in register P2 and
@@ -500,11 +501,11 @@ pub enum Insn {
     /// the same register as P2, the implementation is able to avoid a memcpy().
     Concat {
         /// Left string register
-        lhs: i32,
+        lhs: Reg,
         /// Right string register
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -512,30 +513,30 @@ pub enum Insn {
     // =========================================================================
     /// Take the bit-wise AND of the values in register P1 and P2 and store the
     /// result in register P3. If either input is NULL, the result is NULL.
-    BitAnd { lhs: i32, rhs: i32, dest: i32 },
+    BitAnd { lhs: Reg, rhs: Reg, dest: Reg },
 
     /// Take the bit-wise OR of the values in register P1 and P2 and store the
     /// result in register P3. If either input is NULL, the result is NULL.
-    BitOr { lhs: i32, rhs: i32, dest: i32 },
+    BitOr { lhs: Reg, rhs: Reg, dest: Reg },
 
     /// Shift the integer value in register P2 to the left by the number of bits
     /// specified by the integer in register P1. Store the result in register
     /// P3. If either input is NULL, the result is NULL.
-    ShiftLeft { lhs: i32, rhs: i32, dest: i32 },
+    ShiftLeft { lhs: Reg, rhs: Reg, dest: Reg },
 
     /// Shift the integer value in register P2 to the right by the number of
     /// bits specified by the integer in register P1. Store the result in
     /// register P3. If either input is NULL, the result is NULL.
-    ShiftRight { lhs: i32, rhs: i32, dest: i32 },
+    ShiftRight { lhs: Reg, rhs: Reg, dest: Reg },
 
     /// Interpret the content of register P1 as an integer. Store the
     /// ones-complement of the P1 value into register P2. If P1 holds a NULL
     /// then store a NULL in P2.
     BitNot {
         /// Source register
-        src: i32,
+        src: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -546,9 +547,9 @@ pub enum Insn {
     /// NULL is stored in P2.
     Not {
         /// Source register
-        src: i32,
+        src: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Add the constant P2 to the value in register P1. The result is always an
@@ -557,7 +558,7 @@ pub enum Insn {
     /// To force any register to be an integer, just add 0.
     AddImm {
         /// Register to modify
-        dest: i32,
+        dest: Reg,
         /// Immediate value to add
         value: i32,
     },
@@ -576,9 +577,9 @@ pub enum Insn {
     /// any string or blob constant. See also SCopy.
     Copy {
         /// Source register (first in range)
-        src: i32,
+        src: Reg,
         /// Destination register (first in range)
-        dest: i32,
+        dest: Reg,
         /// Number of registers to copy
         count: i32,
     },
@@ -593,9 +594,9 @@ pub enum Insn {
     /// copy. Use Copy to make a complete copy.
     SCopy {
         /// Source register
-        src: i32,
+        src: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Move the P3 values in register P1..P1+P3-1 over into registers
@@ -604,9 +605,9 @@ pub enum Insn {
     /// an error for P3 to be less than 1.
     Move {
         /// Source register (first in range)
-        src: i32,
+        src: Reg,
         /// Destination register (first in range)
-        dest: i32,
+        dest: Reg,
         /// Number of registers to move
         count: i32,
     },
@@ -617,9 +618,9 @@ pub enum Insn {
     /// values.
     IntCopy {
         /// Source register
-        src: i32,
+        src: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -712,7 +713,7 @@ pub enum Insn {
     /// Emitted as `HaltIfNull P1=error_code P2=on_error P3=src P4=message`.
     HaltIfNull {
         /// Register to test
-        src: i32,
+        src: Reg,
         /// Error code if NULL (e.g. SQLITE_CONSTRAINT); 0 halts normally
         error_code: i32,
         /// What to do on error: `OE_*`, 1 = rollback the transaction, 2 =
@@ -731,15 +732,15 @@ pub enum Insn {
     /// current line should be indented for EXPLAIN output.
     Goto {
         /// Target instruction address
-        target: i32,
+        target: Label,
     },
 
     /// Write the current address onto register P1 and then jump to address P2.
     Gosub {
         /// Register to store return address
-        return_reg: i32,
+        return_reg: Reg,
         /// Target instruction address
-        target: i32,
+        target: Label,
     },
 
     /// Jump to the address stored in register P1. If P1 is a return address
@@ -762,7 +763,7 @@ pub enum Insn {
     /// shell.c.
     Return {
         /// Register containing return address
-        return_reg: i32,
+        return_reg: Reg,
     },
 
     /// Jump to P2 if the value in register P1 is true. The value is considered
@@ -770,9 +771,9 @@ pub enum Insn {
     /// the jump if and only if P3 is non-zero.
     If {
         /// Register to test
-        src: i32,
+        src: Reg,
         /// Target address if true
-        target: i32,
+        target: Label,
         /// If true, treat NULL as true; if false, treat NULL as false
         jump_if_null: bool,
     },
@@ -782,9 +783,9 @@ pub enum Insn {
     /// take the jump if and only if P3 is non-zero.
     IfNot {
         /// Register to test
-        src: i32,
+        src: Reg,
         /// Target address if false
-        target: i32,
+        target: Label,
         /// If true, treat NULL as true; if false, treat NULL as false
         jump_if_null: bool,
     },
@@ -792,17 +793,17 @@ pub enum Insn {
     /// Jump to P2 if the value in register P1 is NULL.
     IsNull {
         /// Register to test
-        src: i32,
+        src: Reg,
         /// Target address if NULL
-        target: i32,
+        target: Label,
     },
 
     /// Jump to P2 if the value in register P1 is not NULL.
     NotNull {
         /// Register to test
-        src: i32,
+        src: Reg,
         /// Target address if not NULL
-        target: i32,
+        target: Label,
     },
 
     /// Fall through to the next instruction the first time this opcode is
@@ -827,7 +828,7 @@ pub enum Insn {
     /// source code for implementation details.
     Once {
         /// Target address to jump to on subsequent executions
-        target: i32,
+        target: Label,
     },
 
     /// Jump to the instruction at address P1, P2, or P3 depending on whether in
@@ -837,11 +838,11 @@ pub enum Insn {
     /// This opcode must immediately follow an Compare opcode.
     Jump {
         /// Target if negative
-        neg: i32,
+        neg: Label,
         /// Target if zero
-        zero: i32,
+        zero: Label,
         /// Target if positive
-        pos: i32,
+        pos: Label,
     },
 
     // =========================================================================
@@ -876,11 +877,11 @@ pub enum Insn {
     /// opcode.
     Eq {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Target address if equal
-        target: i32,
+        target: Label,
         /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
         flags: CmpFlags,
     },
@@ -890,11 +891,11 @@ pub enum Insn {
     /// additional information.
     Ne {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Target address if not equal
-        target: i32,
+        target: Label,
         /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
         flags: CmpFlags,
     },
@@ -926,11 +927,11 @@ pub enum Insn {
     /// opcode.
     Lt {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Target address if less than
-        target: i32,
+        target: Label,
         /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
         flags: CmpFlags,
     },
@@ -940,11 +941,11 @@ pub enum Insn {
     /// P1. See the Lt opcode for additional information.
     Le {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Target address if less than or equal
-        target: i32,
+        target: Label,
         /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
         flags: CmpFlags,
     },
@@ -954,11 +955,11 @@ pub enum Insn {
     /// the Lt opcode for additional information.
     Gt {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Target address if greater than
-        target: i32,
+        target: Label,
         /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
         flags: CmpFlags,
     },
@@ -968,11 +969,11 @@ pub enum Insn {
     /// register P1. See the Lt opcode for additional information.
     Ge {
         /// Left operand register
-        lhs: i32,
+        lhs: Reg,
         /// Right operand register
-        rhs: i32,
+        rhs: Reg,
         /// Target address if greater than or equal
-        target: i32,
+        target: Label,
         /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
         flags: CmpFlags,
     },
@@ -987,9 +988,9 @@ pub enum Insn {
     /// unchanged and control passes through to the next instruction.
     IfPos {
         /// Register to test
-        src: i32,
+        src: Reg,
         /// Target address if positive
-        target: i32,
+        target: Label,
         /// Decrement amount (usually 0 or 1)
         decrement: i32,
     },
@@ -1000,18 +1001,18 @@ pub enum Insn {
     /// register P1 is initially zero, leave it unchanged and fall through.
     IfNotZero {
         /// Register to test and decrement
-        src: i32,
+        src: Reg,
         /// Target address if not zero
-        target: i32,
+        target: Label,
     },
 
     /// Register P1 must hold an integer. Decrement the value in P1 and jump to
     /// P2 if the new value is exactly zero.
     DecrJumpZero {
         /// Register to decrement
-        src: i32,
+        src: Reg,
         /// Target address if zero after decrement
-        target: i32,
+        target: Label,
     },
 
     /// Force the value in register P1 to be an integer. If the value in P1 is
@@ -1020,9 +1021,9 @@ pub enum Insn {
     /// exception.
     MustBeInt {
         /// Register to convert
-        src: i32,
+        src: Reg,
         /// Target address if not convertible
-        target: i32,
+        target: Label,
     },
 
     // =========================================================================
@@ -1034,7 +1035,7 @@ pub enum Insn {
     /// to the r(P1)..r(P1+P2-1) values as the result row.
     ResultRow {
         /// First register of result row
-        start: i32,
+        start: Reg,
         /// Number of columns
         count: i32,
     },
@@ -1063,7 +1064,7 @@ pub enum Insn {
     /// See also: OpenWrite, ReopenIdx
     OpenRead {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Root page number (or register if P5 has OPFLAG_P2ISREG)
         root_page: i32,
         /// Database index (0=main, 1=temp)
@@ -1100,7 +1101,7 @@ pub enum Insn {
     /// See also: OpenRead, ReopenIdx
     OpenWrite {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Root page number (or register if P5 has OPFLAG_P2ISREG)
         root_page: i32,
         /// Database index (0=main, 1=temp)
@@ -1119,7 +1120,7 @@ pub enum Insn {
     /// Emitted as `OpenRead` with the KeyInfo in P4.
     OpenReadIndex {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Root page of the index
         root_page: i32,
         /// Database index (0=main, 1=temp)
@@ -1131,7 +1132,7 @@ pub enum Insn {
     /// Like [`Insn::OpenReadIndex`], read/write. Emitted as `OpenWrite`.
     OpenWriteIndex {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Root page of the index
         root_page: i32,
         /// Database index (0=main, 1=temp)
@@ -1161,7 +1162,7 @@ pub enum Insn {
     /// an extra Blob opcode to initialize that register.
     OpenEphemeral {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Number of columns
         num_columns: i32,
     },
@@ -1174,7 +1175,7 @@ pub enum Insn {
     /// KeyInfo in P4.
     OpenEphemeralIndex {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// How entries are ordered
         key_info: KeyInfo,
     },
@@ -1183,7 +1184,7 @@ pub enum Insn {
     /// this instruction is a no-op.
     Close {
         /// Cursor number to close
-        cursor: i32,
+        cursor: Cursor,
     },
 
     /// The next use of the Rowid or Column or Next instruction for P1 will
@@ -1199,9 +1200,9 @@ pub enum Insn {
     /// to use Next, not Prev.
     Rewind {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if table is empty
-        target: i32,
+        target: Label,
     },
 
     /// Advance cursor P1 so that it points to the next key/data pair in its
@@ -1226,9 +1227,9 @@ pub enum Insn {
     /// See also: Prev
     Next {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if another row exists
-        target: i32,
+        target: Label,
     },
 
     /// Back up cursor P1 so that it points to the previous key/data pair in its
@@ -1251,9 +1252,9 @@ pub enum Insn {
     /// in the prepared statement is incremented.
     Prev {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if another row exists
-        target: i32,
+        target: Label,
     },
 
     /// The next use of the Rowid or Column or Prev instruction for P1 will
@@ -1267,9 +1268,9 @@ pub enum Insn {
     /// to use Prev, not Next.
     Last {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if table is empty
-        target: i32,
+        target: Label,
     },
 
     /// If cursor P1 refers to an SQL table (B-Tree that uses integer keys), use
@@ -1297,11 +1298,11 @@ pub enum Insn {
     /// See also: Found, NotFound, SeekLt, SeekGt, SeekLe
     SeekGE {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if no matching row
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Index cursor: the number of key registers, at least 1 (P4).
         /// Table cursor: unused, 0 (the key is the integer in `key`).
         num_fields: i32,
@@ -1323,11 +1324,11 @@ pub enum Insn {
     /// See also: Found, NotFound, SeekLt, SeekGe, SeekLe
     SeekGT {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if no matching row
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key columns
         num_fields: i32,
     },
@@ -1357,11 +1358,11 @@ pub enum Insn {
     /// See also: Found, NotFound, SeekGt, SeekGe, SeekLt
     SeekLE {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if no matching row
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key columns
         num_fields: i32,
     },
@@ -1382,11 +1383,11 @@ pub enum Insn {
     /// See also: Found, NotFound, SeekGt, SeekGe, SeekLe
     SeekLT {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if no matching row
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key columns
         num_fields: i32,
     },
@@ -1412,11 +1413,11 @@ pub enum Insn {
     /// See also: Found, NotFound, NoConflict, SeekRowid
     SeekRowid {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Target address if not found
-        target: i32,
+        target: Label,
         /// Register containing rowid
-        rowid: i32,
+        rowid: Reg,
     },
 
     /// Interpret the data that cursor P1 points to as a structure built using
@@ -1439,11 +1440,11 @@ pub enum Insn {
     /// equivalent. In this case, all content loading can be omitted.
     Column {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Column index (0-based)
         column: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Store in register P2 an integer which is the key of the table entry that
@@ -1454,9 +1455,9 @@ pub enum Insn {
     /// opcode now works for both table types.
     Rowid {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Get a new integer record number (a.k.a "rowid") used as the key to a
@@ -1472,11 +1473,11 @@ pub enum Insn {
     /// implement the AUTOINCREMENT feature.
     NewRowid {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register for new rowid
-        dest: i32,
+        dest: Reg,
         /// Previous rowid hint register (or 0)
-        prev_rowid: i32,
+        prev_rowid: Option<Reg>,
     },
 
     /// Write an entry into the table of cursor P1. A new entry is created if it
@@ -1512,11 +1513,11 @@ pub enum Insn {
     /// indices is IdxInsert.
     Insert {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Register containing row data
-        data: i32,
+        data: Reg,
         /// Register containing rowid
-        rowid: i32,
+        rowid: Reg,
     },
 
     /// Delete the record at which the P1 cursor is currently pointing.
@@ -1557,7 +1558,7 @@ pub enum Insn {
     /// will be set to by the update.
     Delete {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     /// Convert P2 registers beginning with P1 into the record format use as a
@@ -1594,11 +1595,11 @@ pub enum Insn {
     ///   inside an assert() and does not affect the end result.
     MakeRecord {
         /// First register of data
-        start: i32,
+        start: Reg,
         /// Number of registers
         count: i32,
         /// Destination register for record
-        dest: i32,
+        dest: Reg,
         /// Affinities applied to the first `affinities.len()` registers
         affinities: Vec<Affinity>,
     },
@@ -1632,9 +1633,9 @@ pub enum Insn {
     /// tables is Insert.
     IdxInsert {
         /// Cursor number (index)
-        cursor: i32,
+        cursor: Cursor,
         /// Register containing key
-        key: i32,
+        key: Reg,
     },
 
     /// The content of P5 registers starting at register P2 form an unpacked
@@ -1647,9 +1648,9 @@ pub enum Insn {
     /// object, so a missing key dereferences a NULL `Index` pointer.
     IdxDelete {
         /// Cursor number (index)
-        cursor: i32,
+        cursor: Cursor,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key fields
         num_fields: i32,
     },
@@ -1661,9 +1662,9 @@ pub enum Insn {
     /// See also: Rowid, MakeRecord.
     IdxRowid {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -1683,9 +1684,17 @@ pub enum Insn {
     ///
     /// If P3 is not zero, then it is an address to jump to if an SQLITE_CORRUPT
     /// error is encountered.
+    ///
+    /// Every program already starts with one (at address 0, jumping to the
+    /// register setup), so [`finish`] rejects this instruction with
+    /// [`Error::InvalidInsn`]: SQLite resolves labels only after the last
+    /// `Init`, and the ones before a second `Init` would stay unresolved.
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::InvalidInsn`]: crate::Error::InvalidInsn
     Init {
         /// Target address to begin execution
-        target: i32,
+        target: Label,
     },
 
     // =========================================================================
@@ -1700,11 +1709,11 @@ pub enum Insn {
     /// See also: EndCoroutine
     InitCoroutine {
         /// Coroutine register
-        coroutine: i32,
+        coroutine: Reg,
         /// Initial entry point
-        target: i32,
+        target: Label,
         /// End address
-        end: i32,
+        end: Label,
     },
 
     /// Swap the program counter with the value in register P1. This has the
@@ -1718,7 +1727,7 @@ pub enum Insn {
     /// See also: InitCoroutine
     Yield {
         /// Coroutine register
-        coroutine: i32,
+        coroutine: Reg,
     },
 
     /// The instruction at the address in register P1 is a Yield. Jump to the P2
@@ -1729,7 +1738,7 @@ pub enum Insn {
     /// See also: InitCoroutine
     EndCoroutine {
         /// Coroutine register
-        coroutine: i32,
+        coroutine: Reg,
     },
 
     // =========================================================================
@@ -1750,11 +1759,11 @@ pub enum Insn {
         /// Function name, any case
         name: String,
         /// First argument register
-        args: i32,
+        args: Reg,
         /// Number of arguments
         num_args: i32,
         /// Accumulator register
-        accum: i32,
+        accum: Reg,
     },
 
     /// Like `AggStep`, but call the aggregate's inverse: remove the row from
@@ -1765,11 +1774,11 @@ pub enum Insn {
         /// Function name, any case
         name: String,
         /// First argument register
-        args: i32,
+        args: Reg,
         /// Number of arguments
         num_args: i32,
         /// Accumulator register
-        accum: i32,
+        accum: Reg,
     },
 
     /// Finish the aggregate in register `accum` and replace it with the
@@ -1782,7 +1791,7 @@ pub enum Insn {
         /// Number of arguments the steps took
         num_args: i32,
         /// Accumulator register
-        accum: i32,
+        accum: Reg,
     },
 
     /// Store the current value of the aggregate in register `accum` in
@@ -1793,9 +1802,9 @@ pub enum Insn {
         /// Number of arguments the steps took
         num_args: i32,
         /// Accumulator register
-        accum: i32,
+        accum: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Call the scalar SQL function `name` (as `abs`, `substr`, `printf`) on
@@ -1819,11 +1828,11 @@ pub enum Insn {
         /// Function name, any case
         name: String,
         /// First argument register
-        args: i32,
+        args: Reg,
         /// Number of arguments
         num_args: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Like `Function`, for a context that requires a deterministic function
@@ -1833,11 +1842,11 @@ pub enum Insn {
         /// Function name, any case
         name: String,
         /// First argument register
-        args: i32,
+        args: Reg,
         /// Number of arguments
         num_args: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -1850,11 +1859,11 @@ pub enum Insn {
     /// input is NULL. A NULL and true or two NULLs give a NULL output.
     And {
         /// First operand register
-        lhs: i32,
+        lhs: Reg,
         /// Second operand register
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Take the logical OR of the values in register P1 and P2 and store the
@@ -1865,11 +1874,11 @@ pub enum Insn {
     /// output.
     Or {
         /// First operand register
-        lhs: i32,
+        lhs: Reg,
         /// Second operand register
-        rhs: i32,
+        rhs: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -1882,9 +1891,9 @@ pub enum Insn {
     /// NULL.
     Cast {
         /// Register to cast
-        src: i32,
+        src: Reg,
         /// Type affinity character
-        affinity: i32,
+        affinity: Affinity,
     },
 
     /// Apply `affinities[n]` to register `start + n`, in place, the way a
@@ -1898,7 +1907,7 @@ pub enum Insn {
     /// [`Error::InvalidInsn`]: crate::Error::InvalidInsn
     Affinity {
         /// First register
-        start: i32,
+        start: Reg,
         /// One affinity per register, starting at `start`
         affinities: Vec<Affinity>,
     },
@@ -1911,16 +1920,16 @@ pub enum Insn {
     /// value.
     RealAffinity {
         /// Register to convert
-        src: i32,
+        src: Reg,
     },
 
     /// Jump to P2 if the type of a column in a btree is one of the types
     /// specified by the P5 bitmask.
     IsType {
         /// Cursor number (P1, or -1 for register)
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// Column or register (P3)
         column: i32,
         /// Type bitmask
@@ -1931,9 +1940,9 @@ pub enum Insn {
     /// boolean in register P2.
     IsTrue {
         /// Source register
-        src: i32,
+        src: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
         /// Value for NULL
         null_value: i32,
     },
@@ -1949,7 +1958,7 @@ pub enum Insn {
         /// The bytes, which may include NUL
         value: Vec<u8>,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Store a string in register P2. Its byte length is P1 and its bytes are
@@ -1958,7 +1967,7 @@ pub enum Insn {
         /// The string to store (P4; its length in bytes is P1)
         value: String,
         /// Destination register (P2)
-        dest: i32,
+        dest: Reg,
     },
 
     /// Copy the value bound to parameter `param` (`Program::bind`) into
@@ -1973,7 +1982,7 @@ pub enum Insn {
         /// Parameter number, 1..=32766
         param: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -1985,7 +1994,7 @@ pub enum Insn {
     /// previously copied, the copy will still work.
     SoftNull {
         /// Register to set
-        dest: i32,
+        dest: Reg,
     },
 
     /// If register P1 contains an integer, set register P2 to NULL. Otherwise,
@@ -1996,17 +2005,17 @@ pub enum Insn {
     /// immediately to the next opcode.
     ZeroOrNull {
         /// Source register
-        src: i32,
+        src: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
         /// Optional NULL check register
-        null_check: i32,
+        null_check: Reg,
     },
 
     /// Set all columns of the cursor P1 to be NULL values.
     NullRow {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     // =========================================================================
@@ -2022,7 +2031,7 @@ pub enum Insn {
     /// the `BeginSubrtn` itself clears the return address.
     BeginSubrtn {
         /// Return address register, set to NULL (P2)
-        return_reg: i32,
+        return_reg: Reg,
     },
 
     // =========================================================================
@@ -2036,11 +2045,11 @@ pub enum Insn {
     /// a prefix of any entry in P1 then a jump is made to P2.
     Found {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target if found
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key fields (0 = blob)
         num_fields: i32,
     },
@@ -2053,11 +2062,11 @@ pub enum Insn {
     /// not the prefix of any entry in P1 then a jump is made to P2.
     NotFound {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target if not found
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key fields (0 = blob)
         num_fields: i32,
     },
@@ -2067,11 +2076,11 @@ pub enum Insn {
     /// rowid P3 then jump immediately to P2.
     NotExists {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target if not exists
-        target: i32,
+        target: Label,
         /// Rowid register
-        rowid: i32,
+        rowid: Reg,
     },
 
     /// If P4==0 then register P3 holds a blob constructed by MakeRecord. If
@@ -2084,11 +2093,11 @@ pub enum Insn {
     /// the prefix of any entry in P1, and fall through if it is.
     NoConflict {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key fields
         num_fields: i32,
     },
@@ -2099,11 +2108,11 @@ pub enum Insn {
     ///    positioned to a row that matches the key, control falls through
     IfNoHope {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of key fields
         num_fields: i32,
     },
@@ -2113,11 +2122,11 @@ pub enum Insn {
     /// instruction.
     IfNullRow {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// Register to set to NULL
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -2131,11 +2140,11 @@ pub enum Insn {
     /// jump to P2. Otherwise fall through to the next instruction.
     IdxGE {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// First key register
-        key: i32,
+        key: Reg,
         /// Number of key fields
         num_fields: i32,
     },
@@ -2148,11 +2157,11 @@ pub enum Insn {
     /// Otherwise fall through to the next instruction.
     IdxGT {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// First key register
-        key: i32,
+        key: Reg,
         /// Number of key fields
         num_fields: i32,
     },
@@ -2165,11 +2174,11 @@ pub enum Insn {
     /// to P2. Otherwise fall through to the next instruction.
     IdxLE {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// First key register
-        key: i32,
+        key: Reg,
         /// Number of key fields
         num_fields: i32,
     },
@@ -2182,11 +2191,11 @@ pub enum Insn {
     /// Otherwise fall through to the next instruction.
     IdxLT {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// First key register
-        key: i32,
+        key: Reg,
         /// Number of key fields
         num_fields: i32,
     },
@@ -2197,27 +2206,27 @@ pub enum Insn {
     /// Return in register P2 the next available pseudo-rowid for cursor P1.
     Sequence {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// P1 is a sorter cursor. If the sequence counter is currently zero, jump
     /// to P2. Regardless, increment the sequence counter.
     SequenceTest {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
     },
 
     /// Write into register P2 the complete row content for the current row of
     /// cursor P1.
     RowData {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// P1 is an open index cursor and P3 is a cursor on the corresponding
@@ -2225,30 +2234,28 @@ pub enum Insn {
     /// row that corresponds to the current row of P1.
     DeferredSeek {
         /// Index cursor
-        cursor: i32,
-        /// Target address (unused)
-        target: i32,
+        cursor: Cursor,
         /// Table cursor
-        table_cursor: i32,
+        table_cursor: Cursor,
     },
 
     /// If a deferred seek is pending on cursor P1, complete that seek now.
     FinishSeek {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     /// Position cursor P1 at the end of the btree for the purpose of appending
     /// a new entry onto the btree.
     SeekEnd {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     /// Increase or decrease the seekHit value for cursor P1 by P2.
     SeekHit {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Adjustment value
         adjustment: i32,
         /// New low value
@@ -2284,7 +2291,7 @@ pub enum Insn {
         /// How many entries to step before falling back to the seek
         steps: i32,
         /// Where to jump when the cursor matches the key: past the `IdxGT`
-        target: i32,
+        target: Label,
     },
 
     /// This opcode provides a hint to the cursor. P1 is the cursor number. P4
@@ -2292,16 +2299,16 @@ pub enum Insn {
     /// used.
     ColumnsUsed {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     /// Open a new cursor P1 to the same table/index that cursor P2 is currently
     /// pointing to.
     OpenDup {
         /// New cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Existing cursor to duplicate
-        orig_cursor: i32,
+        orig_cursor: Cursor,
     },
 
     /// Like [`Insn::OpenEphemeralIndex`]: open cursor `cursor` on a new,
@@ -2309,7 +2316,7 @@ pub enum Insn {
     /// for automatic indexes). P2 = `key_info.num_columns()`, P4 the KeyInfo.
     OpenAutoindex {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// How entries are ordered
         key_info: KeyInfo,
     },
@@ -2319,9 +2326,9 @@ pub enum Insn {
     /// P2.
     OpenPseudo {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Content register
-        content: i32,
+        content: Reg,
         /// Number of columns
         num_columns: i32,
     },
@@ -2329,9 +2336,9 @@ pub enum Insn {
     /// Copy the current record from cursor P1 into register P2.
     RowCell {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -2345,7 +2352,7 @@ pub enum Insn {
     /// Emitted with P2 = `key_info.num_columns()` and the KeyInfo in P4.
     SorterOpen {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// How records are ordered
         key_info: KeyInfo,
     },
@@ -2354,9 +2361,9 @@ pub enum Insn {
     /// opcode to actually perform the sort.
     SorterSort {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target if empty
-        target: i32,
+        target: Label,
     },
 
     /// This opcode does exactly the same thing as SorterSort, except for the
@@ -2364,18 +2371,18 @@ pub enum Insn {
     /// code generated for statements that require a sort.
     Sort {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target if empty
-        target: i32,
+        target: Label,
     },
 
     /// Advance the sorter cursor P1 to the next entry. Jump to P2 if there are
     /// no more entries.
     SorterNext {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target for next entry
-        target: i32,
+        target: Label,
     },
 
     /// Write the current sorter record into register `dest`, then clear the
@@ -2386,19 +2393,19 @@ pub enum Insn {
     /// an open cursor; with `None` it is the sorter itself.
     SorterData {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register
-        dest: i32,
+        dest: Reg,
         /// The pseudo cursor reading `dest`, if any (P3)
-        pseudo_cursor: Option<i32>,
+        pseudo_cursor: Option<Cursor>,
     },
 
     /// Write the P3 value into the sorter at cursor P1.
     SorterInsert {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Key register
-        key: i32,
+        key: Reg,
     },
 
     /// Compare the first `num_fields` fields of the record in register `key`
@@ -2411,11 +2418,11 @@ pub enum Insn {
     /// value, at most the KeyInfo's `num_columns()`.
     SorterCompare {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target
-        target: i32,
+        target: Label,
         /// Key register
-        key: i32,
+        key: Reg,
         /// Number of fields compared (P4)
         num_fields: i32,
     },
@@ -2423,7 +2430,7 @@ pub enum Insn {
     /// Delete all contents from the sorter at cursor P1.
     ResetSorter {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     // =========================================================================
@@ -2455,7 +2462,7 @@ pub enum Insn {
         /// Counter type (0=statement, non-zero=database)
         counter_type: i32,
         /// Jump target
-        target: i32,
+        target: Label,
     },
 
     // =========================================================================
@@ -2497,7 +2504,7 @@ pub enum Insn {
         /// Database index
         db_num: i32,
         /// Register that receives the resulting journal mode (P2)
-        dest: i32,
+        dest: Reg,
         /// The journal mode to set, or -1 to only query it (P3)
         mode: i32,
     },
@@ -2517,7 +2524,7 @@ pub enum Insn {
         /// Database index
         db_num: i32,
         /// Destination register for root page
-        dest: i32,
+        dest: Reg,
         /// Flags
         flags: i32,
     },
@@ -2554,7 +2561,7 @@ pub enum Insn {
         /// Database index
         db_num: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
         /// Cookie number
         cookie: i32,
     },
@@ -2576,9 +2583,9 @@ pub enum Insn {
     /// opened by cursor P1 in register P2.
     Count {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Store the maximum number of pages in register P2, or the new max if P3
@@ -2587,7 +2594,7 @@ pub enum Insn {
         /// Database index
         db_num: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
         /// New maximum (if positive)
         new_max: i32,
     },
@@ -2597,7 +2604,7 @@ pub enum Insn {
         /// Database index
         db_num: i32,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -2647,7 +2654,7 @@ pub enum Insn {
     /// This opcode clears the MEM_Subtype flag from the value in register P1.
     ClrSubtype {
         /// Register to clear subtype from
-        src: i32,
+        src: Reg,
     },
 
     /// Get the subtype from register P1 and store it in register P2.
@@ -2656,9 +2663,9 @@ pub enum Insn {
     /// into register P2. If P1 has no subtype, then P2 gets a NULL.
     GetSubtype {
         /// Source register
-        src: i32,
+        src: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Set the subtype of register P2 to the integer from register P1.
@@ -2667,9 +2674,9 @@ pub enum Insn {
     /// If P1 is NULL, clear the subtype from P2.
     SetSubtype {
         /// Register containing subtype value
-        src: i32,
+        src: Reg,
         /// Register to set subtype on
-        dest: i32,
+        dest: Reg,
     },
 
     // =========================================================================
@@ -2680,7 +2687,7 @@ pub enum Insn {
     /// Lock the btree so that it cannot be written by another cursor.
     CursorLock {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     /// Unlock the btree to which cursor P1 is pointing.
@@ -2688,7 +2695,7 @@ pub enum Insn {
     /// Unlock the btree so that it can be written by other cursors.
     CursorUnlock {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     // =========================================================================
@@ -2730,7 +2737,7 @@ pub enum Insn {
         /// Database number
         db_num: i32,
         /// Jump target when done
-        target: i32,
+        target: Label,
     },
 
     // =========================================================================
@@ -2744,9 +2751,9 @@ pub enum Insn {
     /// Jump to P2 if X is between P3 (lower) and P4 (upper), inclusive.
     IfSizeBetween {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target if size is in range
-        target: i32,
+        target: Label,
         /// Lower bound (log estimate)
         lower: i32,
         /// Upper bound (log estimate, stored in P4)
@@ -2759,9 +2766,9 @@ pub enum Insn {
     /// and jump to P2 if it is.
     IfEmpty {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Jump target if table is empty
-        target: i32,
+        target: Label,
     },
 
     // =========================================================================
@@ -2791,9 +2798,9 @@ pub enum Insn {
     /// an integer.
     MemMax {
         /// Accumulator register
-        accum: i32,
+        accum: Reg,
         /// Value register
-        value: i32,
+        value: Reg,
     },
 
     /// Compute LIMIT + OFFSET.
@@ -2803,11 +2810,11 @@ pub enum Insn {
     /// also set P2 to -1.
     OffsetLimit {
         /// LIMIT register
-        limit: i32,
+        limit: Reg,
         /// Destination register
-        dest: i32,
+        dest: Reg,
         /// OFFSET register
-        offset: i32,
+        offset: Reg,
     },
 
     /// Release registers from service (debug only).
@@ -2819,7 +2826,7 @@ pub enum Insn {
     /// P5 flags cause released registers to be set to MEM_Undefined.
     ReleaseReg {
         /// Start register
-        start: i32,
+        start: Reg,
         /// Number of registers
         count: i32,
         /// Preserve mask
@@ -2837,9 +2844,9 @@ pub enum Insn {
     /// held in register P1. If P1 does not contain a RowSet, create one.
     RowSetAdd {
         /// RowSet register
-        rowset: i32,
+        rowset: Reg,
         /// Integer value register
-        value: i32,
+        value: Reg,
     },
 
     /// Read a value from a RowSet.
@@ -2848,11 +2855,11 @@ pub enum Insn {
     /// If the RowSet is empty, leave P3 unchanged and jump to P2.
     RowSetRead {
         /// RowSet register
-        rowset: i32,
+        rowset: Reg,
         /// Jump target if empty
-        target: i32,
+        target: Label,
         /// Destination register
-        dest: i32,
+        dest: Reg,
     },
 
     /// Test if a value is in a RowSet, and insert it.
@@ -2868,11 +2875,11 @@ pub enum Insn {
     /// as part of an earlier set.
     RowSetTest {
         /// RowSet register (P1)
-        rowset: i32,
+        rowset: Reg,
         /// Jump target if found (P2)
-        target: i32,
+        target: Label,
         /// Register holding the integer value (P3)
-        value: i32,
+        value: Reg,
         /// Set number (P4): 0 for the first set, then positive, -1 for the last
         set_num: i32,
     },
@@ -2886,9 +2893,9 @@ pub enum Insn {
     /// hash to the bloom filter contained in r\[P1\].
     FilterAdd {
         /// Register holding the bloom filter (a blob, e.g. from `Blob`) (P1)
-        filter: i32,
+        filter: Reg,
         /// First key register (P3)
-        key_start: i32,
+        key_start: Reg,
         /// Number of key registers (P4)
         key_count: i32,
     },
@@ -2903,11 +2910,11 @@ pub enum Insn {
     /// was never added); false negatives are not.
     Filter {
         /// Register holding the bloom filter (a blob, e.g. from `Blob`) (P1)
-        filter: i32,
+        filter: Reg,
         /// Jump target if the key is definitely not in the filter (P2)
-        target: i32,
+        target: Label,
         /// First key register (P3)
-        key_start: i32,
+        key_start: Reg,
         /// Number of key registers (P4)
         key_count: i32,
     },
@@ -2921,7 +2928,7 @@ pub enum Insn {
     /// If the comparison resulted in equality, jump to P2.
     ElseEq {
         /// Jump target if equal
-        target: i32,
+        target: Label,
     },
 
     /// Set the permutation used by the next Compare opcode.
@@ -2943,9 +2950,9 @@ pub enum Insn {
     /// Emitted with P3 = n and the KeyInfo in P4.
     Compare {
         /// First register of the left vector
-        lhs: i32,
+        lhs: Reg,
         /// First register of the right vector
-        rhs: i32,
+        rhs: Reg,
         /// How the vectors compare
         key_info: KeyInfo,
     },
@@ -2959,7 +2966,7 @@ pub enum Insn {
     /// `min`/`max` step sets it to 1 when the row does not change the result.
     CollSeq {
         /// Register set to 0 (0 if unused)
-        dest: i32,
+        dest: Option<Reg>,
         /// The collating sequence (P4)
         collation: Collation,
     },
@@ -2973,7 +2980,7 @@ pub enum Insn {
     /// Emitted with P2 = `root_page`, P3 = `db_num`, P4 the KeyInfo.
     ReopenIdx {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
         /// Root page of the index
         root_page: i32,
         /// Database index (0=main, 1=temp)
@@ -2991,7 +2998,7 @@ pub enum Insn {
     /// SQLITE_ENABLE_CURSOR_HINTS compile flag.
     CursorHint {
         /// Cursor number
-        cursor: i32,
+        cursor: Cursor,
     },
 
     // =========================================================================
@@ -3304,42 +3311,42 @@ impl Insn {
     pub(crate) fn operands(&self) -> (i32, i32, i32, u16) {
         match self {
             // Constants
-            Insn::Integer { value, dest } => (*value, *dest, 0, 0),
+            Insn::Integer { value, dest } => (*value, dest.0, 0, 0),
             Insn::Int64 { value, dest } => {
                 let (lo, hi) = split64(*value as u64);
-                (lo, *dest, hi, 0)
+                (lo, dest.0, hi, 0)
             }
             Insn::Real { value, dest } => {
                 let (lo, hi) = split64(value.to_bits());
-                (lo, *dest, hi, 0)
+                (lo, dest.0, hi, 0)
             }
-            Insn::String8 { dest, .. } => (0, *dest, 0, 0),
-            Insn::Null { dest, count } => (0, *dest, dest + count - 1, 0),
+            Insn::String8 { dest, .. } => (0, dest.0, 0, 0),
+            Insn::Null { dest, count } => (0, dest.0, dest.0 + count - 1, 0),
 
             // Arithmetic - Note: SQLite's Subtract/Divide compute P2 op P1, not P1 op P2
-            Insn::Add { lhs, rhs, dest } => (*lhs, *rhs, *dest, 0),
-            Insn::Subtract { lhs, rhs, dest } => (*rhs, *lhs, *dest, 0), // Swap for P2-P1
-            Insn::Multiply { lhs, rhs, dest } => (*lhs, *rhs, *dest, 0),
-            Insn::Divide { lhs, rhs, dest } => (*rhs, *lhs, *dest, 0), // Swap for P2/P1
-            Insn::Remainder { lhs, rhs, dest } => (*rhs, *lhs, *dest, 0), // Swap for P2%P1
-            Insn::Concat { lhs, rhs, dest } => (*rhs, *lhs, *dest, 0), // P2||P1, so swap
+            Insn::Add { lhs, rhs, dest } => (lhs.0, rhs.0, dest.0, 0),
+            Insn::Subtract { lhs, rhs, dest } => (rhs.0, lhs.0, dest.0, 0), // Swap for P2-P1
+            Insn::Multiply { lhs, rhs, dest } => (lhs.0, rhs.0, dest.0, 0),
+            Insn::Divide { lhs, rhs, dest } => (rhs.0, lhs.0, dest.0, 0), // Swap for P2/P1
+            Insn::Remainder { lhs, rhs, dest } => (rhs.0, lhs.0, dest.0, 0), // Swap for P2%P1
+            Insn::Concat { lhs, rhs, dest } => (rhs.0, lhs.0, dest.0, 0), // P2||P1, so swap
 
             // Bitwise - Note: SQLite computes P2 op P1
-            Insn::BitAnd { lhs, rhs, dest } => (*lhs, *rhs, *dest, 0),
-            Insn::BitOr { lhs, rhs, dest } => (*lhs, *rhs, *dest, 0),
-            Insn::ShiftLeft { lhs, rhs, dest } => (*rhs, *lhs, *dest, 0), // P2 << P1
-            Insn::ShiftRight { lhs, rhs, dest } => (*rhs, *lhs, *dest, 0), // P2 >> P1
-            Insn::BitNot { src, dest } => (*src, *dest, 0, 0),
+            Insn::BitAnd { lhs, rhs, dest } => (lhs.0, rhs.0, dest.0, 0),
+            Insn::BitOr { lhs, rhs, dest } => (lhs.0, rhs.0, dest.0, 0),
+            Insn::ShiftLeft { lhs, rhs, dest } => (rhs.0, lhs.0, dest.0, 0), // P2 << P1
+            Insn::ShiftRight { lhs, rhs, dest } => (rhs.0, lhs.0, dest.0, 0), // P2 >> P1
+            Insn::BitNot { src, dest } => (src.0, dest.0, 0, 0),
 
             // Logical
-            Insn::Not { src, dest } => (*src, *dest, 0, 0),
-            Insn::AddImm { dest, value } => (*dest, *value, 0, 0),
+            Insn::Not { src, dest } => (src.0, dest.0, 0, 0),
+            Insn::AddImm { dest, value } => (dest.0, *value, 0, 0),
 
             // Register operations
-            Insn::Copy { src, dest, count } => (*src, *dest, *count, 0),
-            Insn::SCopy { src, dest } => (*src, *dest, 0, 0),
-            Insn::Move { src, dest, count } => (*src, *dest, *count, 0),
-            Insn::IntCopy { src, dest } => (*src, *dest, 0, 0),
+            Insn::Copy { src, dest, count } => (src.0, dest.0, *count, 0),
+            Insn::SCopy { src, dest } => (src.0, dest.0, 0, 0),
+            Insn::Move { src, dest, count } => (src.0, dest.0, *count, 0),
+            Insn::IntCopy { src, dest } => (src.0, dest.0, 0, 0),
 
             // Control flow
             Insn::Halt => (0, 0, 0, 0),
@@ -3357,25 +3364,25 @@ impl Insn {
                 error_code,
                 on_error,
                 ..
-            } => (*error_code, *on_error, *src, 0),
-            Insn::Goto { target } => (0, *target, 0, 0),
-            Insn::Gosub { return_reg, target } => (*return_reg, *target, 0, 0),
+            } => (*error_code, *on_error, src.0, 0),
+            Insn::Goto { target } => (0, target.0, 0, 0),
+            Insn::Gosub { return_reg, target } => (return_reg.0, target.0, 0, 0),
             // P3 = 1: a register without an address falls through (BeginSubrtn).
-            Insn::Return { return_reg } => (*return_reg, 0, 1, 0),
+            Insn::Return { return_reg } => (return_reg.0, 0, 1, 0),
             Insn::If {
                 src,
                 target,
                 jump_if_null,
-            } => (*src, *target, if *jump_if_null { 1 } else { 0 }, 0),
+            } => (src.0, target.0, if *jump_if_null { 1 } else { 0 }, 0),
             Insn::IfNot {
                 src,
                 target,
                 jump_if_null,
-            } => (*src, *target, if *jump_if_null { 1 } else { 0 }, 0),
-            Insn::IsNull { src, target } => (*src, *target, 0, 0),
-            Insn::NotNull { src, target } => (*src, *target, 0, 0),
-            Insn::Once { target } => (0, *target, 0, 0),
-            Insn::Jump { neg, zero, pos } => (*neg, *zero, *pos, 0),
+            } => (src.0, target.0, if *jump_if_null { 1 } else { 0 }, 0),
+            Insn::IsNull { src, target } => (src.0, target.0, 0, 0),
+            Insn::NotNull { src, target } => (src.0, target.0, 0, 0),
+            Insn::Once { target } => (0, target.0, 0, 0),
+            Insn::Jump { neg, zero, pos } => (neg.0, zero.0, pos.0, 0),
 
             // Comparisons - Jump to P2 if P3 op P1
             // For lhs op rhs: P1=rhs, P3=lhs, P2=target
@@ -3384,50 +3391,50 @@ impl Insn {
                 rhs,
                 target,
                 flags,
-            } => (*rhs, *target, *lhs, flags.p5()),
+            } => (rhs.0, target.0, lhs.0, flags.p5()),
             Insn::Ne {
                 lhs,
                 rhs,
                 target,
                 flags,
-            } => (*rhs, *target, *lhs, flags.p5()),
+            } => (rhs.0, target.0, lhs.0, flags.p5()),
             Insn::Lt {
                 lhs,
                 rhs,
                 target,
                 flags,
-            } => (*rhs, *target, *lhs, flags.p5()),
+            } => (rhs.0, target.0, lhs.0, flags.p5()),
             Insn::Le {
                 lhs,
                 rhs,
                 target,
                 flags,
-            } => (*rhs, *target, *lhs, flags.p5()),
+            } => (rhs.0, target.0, lhs.0, flags.p5()),
             Insn::Gt {
                 lhs,
                 rhs,
                 target,
                 flags,
-            } => (*rhs, *target, *lhs, flags.p5()),
+            } => (rhs.0, target.0, lhs.0, flags.p5()),
             Insn::Ge {
                 lhs,
                 rhs,
                 target,
                 flags,
-            } => (*rhs, *target, *lhs, flags.p5()),
+            } => (rhs.0, target.0, lhs.0, flags.p5()),
 
             // Register tests
             Insn::IfPos {
                 src,
                 target,
                 decrement,
-            } => (*src, *target, *decrement, 0),
-            Insn::IfNotZero { src, target } => (*src, *target, 0, 0),
-            Insn::DecrJumpZero { src, target } => (*src, *target, 0, 0),
-            Insn::MustBeInt { src, target } => (*src, *target, 0, 0),
+            } => (src.0, target.0, *decrement, 0),
+            Insn::IfNotZero { src, target } => (src.0, target.0, 0, 0),
+            Insn::DecrJumpZero { src, target } => (src.0, target.0, 0, 0),
+            Insn::MustBeInt { src, target } => (src.0, target.0, 0, 0),
 
             // Results
-            Insn::ResultRow { start, count } => (*start, *count, 0, 0),
+            Insn::ResultRow { start, count } => (start.0, *count, 0, 0),
 
             // Cursor operations
             Insn::OpenRead {
@@ -3435,13 +3442,13 @@ impl Insn {
                 root_page,
                 db_num,
                 ..
-            } => (*cursor, *root_page, *db_num, 0),
+            } => (cursor.0, *root_page, *db_num, 0),
             Insn::OpenWrite {
                 cursor,
                 root_page,
                 db_num,
                 ..
-            } => (*cursor, *root_page, *db_num, 0),
+            } => (cursor.0, *root_page, *db_num, 0),
             Insn::OpenReadIndex {
                 cursor,
                 root_page,
@@ -3453,136 +3460,136 @@ impl Insn {
                 root_page,
                 db_num,
                 ..
-            } => (*cursor, *root_page, *db_num, 0),
+            } => (cursor.0, *root_page, *db_num, 0),
             Insn::OpenEphemeral {
                 cursor,
                 num_columns,
-            } => (*cursor, *num_columns, 0, 0),
+            } => (cursor.0, *num_columns, 0, 0),
             Insn::OpenEphemeralIndex { cursor, key_info } => {
-                (*cursor, key_info.num_columns(), 0, 0)
+                (cursor.0, key_info.num_columns(), 0, 0)
             }
-            Insn::Close { cursor } => (*cursor, 0, 0, 0),
-            Insn::Rewind { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::Next { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::Prev { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::Last { cursor, target } => (*cursor, *target, 0, 0),
+            Insn::Close { cursor } => (cursor.0, 0, 0, 0),
+            Insn::Rewind { cursor, target } => (cursor.0, target.0, 0, 0),
+            Insn::Next { cursor, target } => (cursor.0, target.0, 0, 0),
+            Insn::Prev { cursor, target } => (cursor.0, target.0, 0, 0),
+            Insn::Last { cursor, target } => (cursor.0, target.0, 0, 0),
             Insn::SeekGE {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::SeekGT {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::SeekLE {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::SeekLT {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::SeekRowid {
                 cursor,
                 target,
                 rowid,
-            } => (*cursor, *target, *rowid, 0),
+            } => (cursor.0, target.0, rowid.0, 0),
             Insn::Column {
                 cursor,
                 column,
                 dest,
-            } => (*cursor, *column, *dest, 0),
-            Insn::Rowid { cursor, dest } => (*cursor, *dest, 0, 0),
+            } => (cursor.0, *column, dest.0, 0),
+            Insn::Rowid { cursor, dest } => (cursor.0, dest.0, 0, 0),
             Insn::NewRowid {
                 cursor,
                 dest,
                 prev_rowid,
-            } => (*cursor, *dest, *prev_rowid, 0),
+            } => (cursor.0, dest.0, prev_rowid.map_or(0, |r| r.0), 0),
             Insn::Insert {
                 cursor,
                 data,
                 rowid,
-            } => (*cursor, *data, *rowid, 0),
-            Insn::Delete { cursor } => (*cursor, 0, 0, 0),
+            } => (cursor.0, data.0, rowid.0, 0),
+            Insn::Delete { cursor } => (cursor.0, 0, 0, 0),
             Insn::MakeRecord {
                 start, count, dest, ..
-            } => (*start, *count, *dest, 0),
+            } => (start.0, *count, dest.0, 0),
 
             // Index operations
-            Insn::IdxInsert { cursor, key } => (*cursor, *key, 0, 0),
+            Insn::IdxInsert { cursor, key } => (cursor.0, key.0, 0, 0),
             Insn::IdxDelete {
                 cursor,
                 key,
                 num_fields,
-            } => (*cursor, *key, 0, *num_fields as u16),
-            Insn::IdxRowid { cursor, dest } => (*cursor, *dest, 0, 0),
+            } => (cursor.0, key.0, 0, *num_fields as u16),
+            Insn::IdxRowid { cursor, dest } => (cursor.0, dest.0, 0, 0),
 
             // Init
-            Insn::Init { target } => (0, *target, 0, 0),
+            Insn::Init { target } => (0, target.0, 0, 0),
 
             // Coroutines
             Insn::InitCoroutine {
                 coroutine,
                 target,
                 end,
-            } => (*coroutine, *target, *end, 0),
-            Insn::Yield { coroutine } => (*coroutine, 0, 0, 0),
-            Insn::EndCoroutine { coroutine } => (*coroutine, 0, 0, 0),
+            } => (coroutine.0, target.0, end.0, 0),
+            Insn::Yield { coroutine } => (coroutine.0, 0, 0, 0),
+            Insn::EndCoroutine { coroutine } => (coroutine.0, 0, 0, 0),
 
             // Aggregation/Functions
             Insn::AggStep { args, accum, .. } | Insn::AggInverse { args, accum, .. } => {
-                (0, *args, *accum, 0)
+                (0, args.0, accum.0, 0)
             }
-            Insn::AggValue { accum, dest, .. } => (*accum, 0, *dest, 0),
+            Insn::AggValue { accum, dest, .. } => (accum.0, 0, dest.0, 0),
             Insn::Function { args, dest, .. } | Insn::PureFunc { args, dest, .. } => {
-                (0, *args, *dest, 0)
+                (0, args.0, dest.0, 0)
             }
-            Insn::AggFinal { accum, .. } => (*accum, 0, 0, 0),
+            Insn::AggFinal { accum, .. } => (accum.0, 0, 0, 0),
 
             // Logical
-            Insn::And { lhs, rhs, dest } => (*lhs, *rhs, *dest, 0),
-            Insn::Or { lhs, rhs, dest } => (*lhs, *rhs, *dest, 0),
+            Insn::And { lhs, rhs, dest } => (lhs.0, rhs.0, dest.0, 0),
+            Insn::Or { lhs, rhs, dest } => (lhs.0, rhs.0, dest.0, 0),
 
             // Type operations
-            Insn::Cast { src, affinity } => (*src, *affinity, 0, 0),
-            Insn::Affinity { start, affinities } => (*start, affinities.len() as i32, 0, 0),
-            Insn::RealAffinity { src } => (*src, 0, 0, 0),
+            Insn::Cast { src, affinity } => (src.0, affinity.code() as i32, 0, 0),
+            Insn::Affinity { start, affinities } => (start.0, affinities.len() as i32, 0, 0),
+            Insn::RealAffinity { src } => (src.0, 0, 0, 0),
             Insn::IsType {
                 cursor,
                 target,
                 column,
                 type_mask,
-            } => (*cursor, *target, *column, *type_mask),
+            } => (cursor.0, target.0, *column, *type_mask),
             Insn::IsTrue {
                 src,
                 dest,
                 null_value,
-            } => (*src, *dest, *null_value, 0),
+            } => (src.0, dest.0, *null_value, 0),
 
             // Blob/String
-            Insn::Blob { value, dest } => (value.len() as i32, *dest, 0, 0),
-            Insn::String { value, dest } => (value.len() as i32, *dest, 0, 0),
-            Insn::Variable { param, dest } => (*param, *dest, 0, 0),
+            Insn::Blob { value, dest } => (value.len() as i32, dest.0, 0, 0),
+            Insn::String { value, dest } => (value.len() as i32, dest.0, 0, 0),
+            Insn::Variable { param, dest } => (*param, dest.0, 0, 0),
 
             // Null operations
-            Insn::SoftNull { dest } => (*dest, 0, 0, 0),
+            Insn::SoftNull { dest } => (dest.0, 0, 0, 0),
             Insn::ZeroOrNull {
                 src,
                 dest,
                 null_check,
-            } => (*src, *dest, *null_check, 0),
-            Insn::NullRow { cursor } => (*cursor, 0, 0, 0),
+            } => (src.0, dest.0, null_check.0, 0),
+            Insn::NullRow { cursor } => (cursor.0, 0, 0, 0),
 
             // Subroutines
-            Insn::BeginSubrtn { return_reg } => (0, *return_reg, 0, 0),
+            Insn::BeginSubrtn { return_reg } => (0, return_reg.0, 0, 0),
 
             // Seek/Search
             Insn::Found {
@@ -3590,35 +3597,35 @@ impl Insn {
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::NotFound {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::NotExists {
                 cursor,
                 target,
                 rowid,
-            } => (*cursor, *target, *rowid, 0),
+            } => (cursor.0, target.0, rowid.0, 0),
             Insn::NoConflict {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::IfNoHope {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::IfNullRow {
                 cursor,
                 target,
                 dest,
-            } => (*cursor, *target, *dest, 0),
+            } => (cursor.0, target.0, dest.0, 0),
 
             // Index comparisons
             Insn::IdxGE {
@@ -3626,74 +3633,73 @@ impl Insn {
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::IdxGT {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::IdxLE {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
             Insn::IdxLT {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
+            } => (cursor.0, target.0, key.0, 0),
 
             // Advanced cursor
-            Insn::Sequence { cursor, dest } => (*cursor, *dest, 0, 0),
-            Insn::SequenceTest { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::RowData { cursor, dest } => (*cursor, *dest, 0, 0),
+            Insn::Sequence { cursor, dest } => (cursor.0, dest.0, 0, 0),
+            Insn::SequenceTest { cursor, target } => (cursor.0, target.0, 0, 0),
+            Insn::RowData { cursor, dest } => (cursor.0, dest.0, 0, 0),
             Insn::DeferredSeek {
                 cursor,
-                target,
                 table_cursor,
-            } => (*cursor, *target, *table_cursor, 0),
-            Insn::FinishSeek { cursor } => (*cursor, 0, 0, 0),
-            Insn::SeekEnd { cursor } => (*cursor, 0, 0, 0),
+            } => (cursor.0, 0, table_cursor.0, 0),
+            Insn::FinishSeek { cursor } => (cursor.0, 0, 0, 0),
+            Insn::SeekEnd { cursor } => (cursor.0, 0, 0, 0),
             Insn::SeekHit {
                 cursor,
                 adjustment,
                 low,
-            } => (*cursor, *adjustment, *low, 0),
-            Insn::SeekScan { steps, target } => ((*steps).max(0), *target, 0, 0),
-            Insn::ColumnsUsed { cursor } => (*cursor, 0, 0, 0),
+            } => (cursor.0, *adjustment, *low, 0),
+            Insn::SeekScan { steps, target } => ((*steps).max(0), target.0, 0, 0),
+            Insn::ColumnsUsed { cursor } => (cursor.0, 0, 0, 0),
             Insn::OpenDup {
                 cursor,
                 orig_cursor,
-            } => (*cursor, *orig_cursor, 0, 0),
-            Insn::OpenAutoindex { cursor, key_info } => (*cursor, key_info.num_columns(), 0, 0),
+            } => (cursor.0, orig_cursor.0, 0, 0),
+            Insn::OpenAutoindex { cursor, key_info } => (cursor.0, key_info.num_columns(), 0, 0),
             Insn::OpenPseudo {
                 cursor,
                 content,
                 num_columns,
-            } => (*cursor, *content, *num_columns, 0),
-            Insn::RowCell { cursor, dest } => (*cursor, *dest, 0, 0),
+            } => (cursor.0, content.0, *num_columns, 0),
+            Insn::RowCell { cursor, dest } => (cursor.0, dest.0, 0, 0),
 
             // Sorter
-            Insn::SorterOpen { cursor, key_info } => (*cursor, key_info.num_columns(), 0, 0),
-            Insn::SorterSort { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::Sort { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::SorterNext { cursor, target } => (*cursor, *target, 0, 0),
+            Insn::SorterOpen { cursor, key_info } => (cursor.0, key_info.num_columns(), 0, 0),
+            Insn::SorterSort { cursor, target } => (cursor.0, target.0, 0, 0),
+            Insn::Sort { cursor, target } => (cursor.0, target.0, 0, 0),
+            Insn::SorterNext { cursor, target } => (cursor.0, target.0, 0, 0),
             Insn::SorterData {
                 cursor,
                 dest,
                 pseudo_cursor,
-            } => (*cursor, *dest, pseudo_cursor.unwrap_or(*cursor), 0),
-            Insn::SorterInsert { cursor, key } => (*cursor, *key, 0, 0),
+            } => (cursor.0, dest.0, pseudo_cursor.unwrap_or(*cursor).0, 0),
+            Insn::SorterInsert { cursor, key } => (cursor.0, key.0, 0, 0),
             Insn::SorterCompare {
                 cursor,
                 target,
                 key,
                 ..
-            } => (*cursor, *target, *key, 0),
-            Insn::ResetSorter { cursor } => (*cursor, 0, 0, 0),
+            } => (cursor.0, target.0, key.0, 0),
+            Insn::ResetSorter { cursor } => (cursor.0, 0, 0, 0),
 
             // Foreign keys
             Insn::FkCheck => (0, 0, 0, 0),
@@ -3704,7 +3710,7 @@ impl Insn {
             Insn::FkIfZero {
                 counter_type,
                 target,
-            } => (*counter_type, *target, 0, 0),
+            } => (*counter_type, target.0, 0, 0),
 
             // Transactions
             Insn::Transaction { db_num, write } => (*db_num, *write, 0, 0),
@@ -3713,7 +3719,7 @@ impl Insn {
                 rollback,
             } => (*auto_commit, *rollback, 0, 0),
             Insn::Checkpoint { db_num, mode } => (*db_num, *mode, 0, 0),
-            Insn::JournalMode { db_num, dest, mode } => (*db_num, *dest, *mode, 0),
+            Insn::JournalMode { db_num, dest, mode } => (*db_num, dest.0, *mode, 0),
             Insn::Vacuum { db_num } => (*db_num, 0, 0, 0),
 
             // Schema
@@ -3721,7 +3727,7 @@ impl Insn {
                 db_num,
                 dest,
                 flags,
-            } => (*db_num, *dest, *flags, 0),
+            } => (*db_num, dest.0, *flags, 0),
             Insn::LoadAnalysis { db_num } => (*db_num, 0, 0, 0),
             Insn::Destroy { root_page, db_num } => (*root_page, *db_num, 0, 0),
             Insn::Clear {
@@ -3735,7 +3741,7 @@ impl Insn {
                 db_num,
                 dest,
                 cookie,
-            } => (*db_num, *dest, *cookie, 0),
+            } => (*db_num, dest.0, *cookie, 0),
             Insn::SetCookie {
                 db_num,
                 cookie,
@@ -3743,13 +3749,13 @@ impl Insn {
             } => (*db_num, *cookie, *value, 0),
 
             // Statistics
-            Insn::Count { cursor, dest } => (*cursor, *dest, 0, 0),
+            Insn::Count { cursor, dest } => (cursor.0, dest.0, 0, 0),
             Insn::MaxPgcnt {
                 db_num,
                 dest,
                 new_max,
-            } => (*db_num, *dest, *new_max, 0),
-            Insn::Pagecount { db_num, dest } => (*db_num, *dest, 0, 0),
+            } => (*db_num, dest.0, *new_max, 0),
+            Insn::Pagecount { db_num, dest } => (*db_num, dest.0, 0, 0),
 
             // Virtual tables
             Insn::VBegin => (0, 0, 0, 0),
@@ -3759,13 +3765,13 @@ impl Insn {
             Insn::Explain => (0, 0, 0, 0),
 
             // Subtype operations
-            Insn::ClrSubtype { src } => (*src, 0, 0, 0),
-            Insn::GetSubtype { src, dest } => (*src, *dest, 0, 0),
-            Insn::SetSubtype { src, dest } => (*src, *dest, 0, 0),
+            Insn::ClrSubtype { src } => (src.0, 0, 0, 0),
+            Insn::GetSubtype { src, dest } => (src.0, dest.0, 0, 0),
+            Insn::SetSubtype { src, dest } => (src.0, dest.0, 0, 0),
 
             // Cursor locking
-            Insn::CursorLock { cursor } => (*cursor, 0, 0, 0),
-            Insn::CursorUnlock { cursor } => (*cursor, 0, 0, 0),
+            Insn::CursorLock { cursor } => (cursor.0, 0, 0, 0),
+            Insn::CursorUnlock { cursor } => (cursor.0, 0, 0, 0),
 
             // Statement control
             Insn::Expire {
@@ -3775,7 +3781,7 @@ impl Insn {
             Insn::ResetCount => (0, 0, 0, 0),
 
             // Vacuum
-            Insn::IncrVacuum { db_num, target } => (*db_num, *target, 0, 0),
+            Insn::IncrVacuum { db_num, target } => (*db_num, target.0, 0, 0),
 
             // Size estimation
             Insn::IfSizeBetween {
@@ -3783,61 +3789,61 @@ impl Insn {
                 target,
                 lower,
                 ..
-            } => (*cursor, *target, *lower, 0),
-            Insn::IfEmpty { cursor, target } => (*cursor, *target, 0, 0),
+            } => (cursor.0, target.0, *lower, 0),
+            Insn::IfEmpty { cursor, target } => (cursor.0, target.0, 0, 0),
 
             // Debug/tracing
             Insn::Abortable => (0, 0, 0, 0),
             Insn::Trace => (0, 0, 0, 0),
 
             // Memory operations
-            Insn::MemMax { accum, value } => (*accum, *value, 0, 0),
+            Insn::MemMax { accum, value } => (accum.0, value.0, 0, 0),
             Insn::OffsetLimit {
                 limit,
                 dest,
                 offset,
-            } => (*limit, *dest, *offset, 0),
+            } => (limit.0, dest.0, offset.0, 0),
             Insn::ReleaseReg {
                 start,
                 count,
                 mask,
                 flags,
-            } => (*start, *count, *mask, *flags),
+            } => (start.0, *count, *mask, *flags),
 
             // RowSet operations
-            Insn::RowSetAdd { rowset, value } => (*rowset, *value, 0, 0),
+            Insn::RowSetAdd { rowset, value } => (rowset.0, value.0, 0, 0),
             Insn::RowSetRead {
                 rowset,
                 target,
                 dest,
-            } => (*rowset, *target, *dest, 0),
+            } => (rowset.0, target.0, dest.0, 0),
             Insn::RowSetTest {
                 rowset,
                 target,
                 value,
                 ..
-            } => (*rowset, *target, *value, 0),
+            } => (rowset.0, target.0, value.0, 0),
 
             // Bloom filter operations
             Insn::FilterAdd {
                 filter, key_start, ..
-            } => (*filter, 0, *key_start, 0),
+            } => (filter.0, 0, key_start.0, 0),
             Insn::Filter {
                 filter,
                 target,
                 key_start,
                 ..
-            } => (*filter, *target, *key_start, 0),
+            } => (filter.0, target.0, key_start.0, 0),
 
             // Comparison
-            Insn::ElseEq { target } => (0, *target, 0, 0),
+            Insn::ElseEq { target } => (0, target.0, 0, 0),
 
             // Advanced comparison
             Insn::Permutation => (0, 0, 0, 0),
-            Insn::Compare { lhs, rhs, key_info } => (*lhs, *rhs, key_info.fields.len() as i32, 0),
+            Insn::Compare { lhs, rhs, key_info } => (lhs.0, rhs.0, key_info.fields.len() as i32, 0),
 
             // Collation
-            Insn::CollSeq { dest, .. } => (*dest, 0, 0, 0),
+            Insn::CollSeq { dest, .. } => (dest.map_or(0, |r| r.0), 0, 0, 0),
 
             // Advanced cursor
             Insn::ReopenIdx {
@@ -3845,8 +3851,8 @@ impl Insn {
                 root_page,
                 db_num,
                 ..
-            } => (*cursor, *root_page, *db_num, 0),
-            Insn::CursorHint { cursor } => (*cursor, 0, 0, 0),
+            } => (cursor.0, *root_page, *db_num, 0),
+            Insn::CursorHint { cursor } => (cursor.0, 0, 0, 0),
 
             // Table locking
             Insn::TableLock {
@@ -4201,6 +4207,9 @@ impl Insn {
             Insn::Variable { param, .. } if !(1..=MAX_VARIABLE_NUMBER).contains(param) => {
                 Some("reads a parameter outside 1..=32766")
             }
+            Insn::Init { .. } => Some(
+                "is added by every program already (a second one stops SQLite resolving the labels before it)",
+            ),
             Insn::AggValue { accum, dest, .. } if accum == dest => {
                 Some("writes its value into the accumulator")
             }
@@ -4252,7 +4261,7 @@ mod tests {
 
     #[test]
     fn test_raw_opcode_values() {
-        // SQLite 3.55.0 opcode values (tests/constants_test.rs checks them all)
+        // SQLite 3.55.0 opcode values (src/constants_tests.rs checks them all)
         assert_eq!(RawOpcode::Integer as u8, 72);
         assert_eq!(RawOpcode::Add as u8, 107);
         assert_eq!(RawOpcode::Halt as u8, 71);
@@ -4261,21 +4270,24 @@ mod tests {
 
     #[test]
     fn test_insn_operands() {
-        let insn = Insn::Integer { value: 42, dest: 1 };
+        let insn = Insn::Integer {
+            value: 42,
+            dest: Reg(1),
+        };
         assert_eq!(insn.operands(), (42, 1, 0, 0));
 
         let insn = Insn::Add {
-            lhs: 1,
-            rhs: 2,
-            dest: 3,
+            lhs: Reg(1),
+            rhs: Reg(2),
+            dest: Reg(3),
         };
         assert_eq!(insn.operands(), (1, 2, 3, 0));
 
         // Test that Subtract swaps operands
         let insn = Insn::Subtract {
-            lhs: 1,
-            rhs: 2,
-            dest: 3,
+            lhs: Reg(1),
+            rhs: Reg(2),
+            dest: Reg(3),
         };
         assert_eq!(insn.operands(), (2, 1, 3, 0)); // P2-P1, so swap
     }
@@ -4283,6 +4295,13 @@ mod tests {
     #[test]
     fn test_insn_name() {
         assert_eq!(Insn::Halt.name(), "Halt");
-        assert_eq!(Insn::Integer { value: 0, dest: 0 }.name(), "Integer");
+        assert_eq!(
+            Insn::Integer {
+                value: 0,
+                dest: Reg(1)
+            }
+            .name(),
+            "Integer"
+        );
     }
 }

@@ -69,25 +69,24 @@
 //! ### Common Instruction Patterns
 //!
 //! ```no_run
-//! use sqlite_vdbe::Insn;
+//! use sqlite_vdbe::{Connection, Insn};
+//!
+//! let mut conn = Connection::open_in_memory()?;
+//! let mut b = conn.new_program()?;
+//! let (r1, r2, r3) = (b.alloc_register(), b.alloc_register(), b.alloc_register());
+//! let end = b.make_label();
 //!
 //! // Load a constant integer
-//! let load = Insn::Integer { value: 42, dest: 1 };
-//!
+//! b.add(Insn::Integer { value: 42, dest: r1 });
 //! // Arithmetic: dest = lhs + rhs
-//! let add = Insn::Add { lhs: 1, rhs: 2, dest: 3 };
-//!
-//! // Output a row of results
-//! let output = Insn::ResultRow { start: 1, count: 3 };
-//!
-//! // Halt execution
-//! let halt = Insn::Halt;
-//!
-//! // Unconditional jump
-//! let jump = Insn::Goto { target: 10 };
-//!
-//! // Conditional jump
-//! let branch = Insn::If { src: 1, target: 20, jump_if_null: false };
+//! b.add(Insn::Add { lhs: r1, rhs: r2, dest: r3 });
+//! // Conditional jump to a label
+//! b.add(Insn::If { src: r1, target: end, jump_if_null: false });
+//! // Output a row of results (r1..r3)
+//! b.add(Insn::ResultRow { start: r1, count: 3 });
+//! b.resolve_label(end);
+//! b.add(Insn::Halt);
+//! # Ok::<(), sqlite_vdbe::Error>(())
 //! ```
 //!
 //! ## Thread Safety
@@ -104,6 +103,7 @@
 pub mod connection;
 pub mod error;
 mod ffi;
+pub mod handles;
 pub mod insn;
 pub mod key_info;
 pub mod program;
@@ -112,6 +112,7 @@ pub mod value;
 // Re-export main types at crate root
 pub use connection::Connection;
 pub use error::{Error, Result};
+pub use handles::{Cursor, Label, Reg};
 pub use insn::{Affinity, CmpFlags, Insn, P4, RawOpcode};
 pub use key_info::{Collation, KeyField, KeyInfo};
 pub use program::{Address, InsnRecord, Program, ProgramBuilder, StepResult};

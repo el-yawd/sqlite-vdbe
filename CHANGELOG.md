@@ -30,11 +30,24 @@ SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
   `Column` past its cursor's columns, a `Variable` outside 1..=32766, a
   `SeekScan` without a `SeekGE`, ...).
 - `Program::instructions` lists the program as SQLite's `EXPLAIN` does.
+- Typed handles `Reg`, `Cursor` and `Label`, made only by a builder
+  (`alloc_register(s)`, `alloc_cursor`, `make_label`, and the new
+  `label_here`); `Reg + n` addresses a run of registers.
+- `ValueType` (`Program::column_type`, `Value::value_type`), `OpenFlags`
+  (`Connection::open_with_flags`), and SQLite's result codes in `codes`.
 
 ### Changed
 
+- Licensed under MIT OR Apache-2.0 (was MIT).
 - The bundled SQLite is 3.55.0, compiled in multi-thread mode
   (`SQLITE_THREADSAFE=2`).
+- Breaking: every register, cursor and jump target field of `Insn` takes a
+  `Reg`, `Cursor` or `Label` instead of an `i32`; `Address` keeps its number
+  private (`Address::index`). `Cast` takes an `Affinity`.
+- Breaking: `Program::column_type` returns `ValueType`;
+  `Connection::open_with_flags` takes `OpenFlags`.
+- `Insn`, `Error`, `RawOpcode`, `Affinity` and `Collation` are
+  `#[non_exhaustive]`.
 - Breaking: many `Insn` variants changed shape to carry what SQLite needs:
   `Affinity`, `MakeRecord`, `Blob`, `String`, `BeginSubrtn`, `OpenRead`,
   `OpenWrite`, `OpenAutoindex`, `SorterOpen`, `SorterData`, `Compare`,
@@ -59,6 +72,12 @@ SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
 
 ### Removed
 
+- The `ffi` module (now private), the `add_op*` and `change_p5` builder
+  methods, `jump_here` (use labels), the `Opcode` alias, the `raw_ptr`
+  accessors, `Program::state`, `Program::register_count` and the
+  `set_register_*`/`get_register_*` methods, the `SQLITE_*` re-exports at
+  the crate root (see `codes`), and `Error` variants nothing returned.
+- `Insn::Init` is rejected by `finish`: every program starts with one.
 - Variants for schema, virtual-table and trigger internals the crate cannot
   support (`VOpen`, `Program`, `ParseSchema`, ...), and `AggStep1`
   (SQLite's internal form of `AggStep`).

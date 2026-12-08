@@ -6,7 +6,40 @@
 //! - Error handling
 //! - Fuzzing with random programs
 
-use sqlite_vdbe::{CmpFlags, Connection, Insn, KeyInfo, StepResult, Value, ValueType};
+use sqlite_vdbe::{
+    Affinity, CmpFlags, Connection, Cursor, Insn, KeyInfo, Label, Reg, StepResult, Value, ValueType,
+};
+
+/// Register `n` (from 1), for tests that only build an `Insn` value. Handles
+/// come only from a builder, so this allocates them from a throwaway one.
+fn reg(n: i32) -> Reg {
+    assert!(n >= 1, "registers start at 1");
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    b.alloc_registers(n) + (n - 1)
+}
+
+/// Cursor `n` (from 0), from a throwaway builder; see [`reg`].
+fn cur(n: i32) -> Cursor {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    let mut c = b.alloc_cursor();
+    for _ in 0..n {
+        c = b.alloc_cursor();
+    }
+    c
+}
+
+/// A label at address `addr` (at least 1: address 0 is the builder's own
+/// `Init`), from a throwaway builder; see [`reg`].
+fn label(addr: i32) -> Label {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    while b.current_addr().index() < addr {
+        b.add(Insn::Noop);
+    }
+    Label::from(b.current_addr())
+}
 
 // ============================================================================
 // Basic Instruction Tests
@@ -268,12 +301,13 @@ fn test_jump_here() {
 
     let r1 = builder.alloc_register();
 
-    let jump_addr = builder.add(Insn::Goto { target: 0 });
+    let jump_addr = builder.make_label();
+    builder.add(Insn::Goto { target: jump_addr });
     builder.add(Insn::Integer {
         value: 999,
         dest: r1,
     }); // Skipped
-    builder.jump_here(jump_addr);
+    builder.resolve_label(jump_addr);
     builder.add(Insn::Integer {
         value: 42,
         dest: r1,
@@ -306,21 +340,23 @@ fn test_comparison_eq() {
         dest: r_result,
     });
 
-    let eq_addr = builder.add(Insn::Eq {
+    let eq_addr = builder.make_label();
+    builder.add(Insn::Eq {
         lhs: r1,
         rhs: r2,
-        target: 0,
+        target: eq_addr,
         flags: CmpFlags::default(),
     });
-    let goto_addr = builder.add(Insn::Goto { target: 0 });
+    let goto_addr = builder.make_label();
+    builder.add(Insn::Goto { target: goto_addr });
 
-    builder.jump_here(eq_addr);
+    builder.resolve_label(eq_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
     });
 
-    builder.jump_here(goto_addr);
+    builder.resolve_label(goto_addr);
     builder.add(Insn::ResultRow {
         start: r_result,
         count: 1,
@@ -1000,16 +1036,21 @@ fn test_is_null_instruction() {
         dest: r_result,
     });
 
-    let is_null_addr = builder.add(Insn::IsNull { src: r1, target: 0 });
-    let goto_addr = builder.add(Insn::Goto { target: 0 });
+    let is_null_addr = builder.make_label();
+    builder.add(Insn::IsNull {
+        src: r1,
+        target: is_null_addr,
+    });
+    let goto_addr = builder.make_label();
+    builder.add(Insn::Goto { target: goto_addr });
 
-    builder.jump_here(is_null_addr);
+    builder.resolve_label(is_null_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
     });
 
-    builder.jump_here(goto_addr);
+    builder.resolve_label(goto_addr);
     builder.add(Insn::ResultRow {
         start: r_result,
         count: 1,
@@ -1039,16 +1080,21 @@ fn test_not_null_instruction() {
         dest: r_result,
     });
 
-    let not_null_addr = builder.add(Insn::NotNull { src: r1, target: 0 });
-    let goto_addr = builder.add(Insn::Goto { target: 0 });
+    let not_null_addr = builder.make_label();
+    builder.add(Insn::NotNull {
+        src: r1,
+        target: not_null_addr,
+    });
+    let goto_addr = builder.make_label();
+    builder.add(Insn::Goto { target: goto_addr });
 
-    builder.jump_here(not_null_addr);
+    builder.resolve_label(not_null_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
     });
 
-    builder.jump_here(goto_addr);
+    builder.resolve_label(goto_addr);
     builder.add(Insn::ResultRow {
         start: r_result,
         count: 1,
@@ -1079,20 +1125,22 @@ fn test_if_true() {
         dest: r_result,
     });
 
-    let if_addr = builder.add(Insn::If {
+    let if_addr = builder.make_label();
+    builder.add(Insn::If {
         src: r1,
-        target: 0,
+        target: if_addr,
         jump_if_null: false,
     });
-    let goto_addr = builder.add(Insn::Goto { target: 0 });
+    let goto_addr = builder.make_label();
+    builder.add(Insn::Goto { target: goto_addr });
 
-    builder.jump_here(if_addr);
+    builder.resolve_label(if_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
     });
 
-    builder.jump_here(goto_addr);
+    builder.resolve_label(goto_addr);
     builder.add(Insn::ResultRow {
         start: r_result,
         count: 1,
@@ -1119,20 +1167,22 @@ fn test_if_false() {
         dest: r_result,
     });
 
-    let if_addr = builder.add(Insn::If {
+    let if_addr = builder.make_label();
+    builder.add(Insn::If {
         src: r1,
-        target: 0,
+        target: if_addr,
         jump_if_null: false,
     });
-    let goto_addr = builder.add(Insn::Goto { target: 0 });
+    let goto_addr = builder.make_label();
+    builder.add(Insn::Goto { target: goto_addr });
 
-    builder.jump_here(if_addr);
+    builder.resolve_label(if_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
     });
 
-    builder.jump_here(goto_addr);
+    builder.resolve_label(goto_addr);
     builder.add(Insn::ResultRow {
         start: r_result,
         count: 1,
@@ -1159,20 +1209,22 @@ fn test_ifnot_instruction() {
         dest: r_result,
     });
 
-    let ifnot_addr = builder.add(Insn::IfNot {
+    let ifnot_addr = builder.make_label();
+    builder.add(Insn::IfNot {
         src: r1,
-        target: 0,
+        target: ifnot_addr,
         jump_if_null: false,
     });
-    let goto_addr = builder.add(Insn::Goto { target: 0 });
+    let goto_addr = builder.make_label();
+    builder.add(Insn::Goto { target: goto_addr });
 
-    builder.jump_here(ifnot_addr);
+    builder.resolve_label(ifnot_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
     });
 
-    builder.jump_here(goto_addr);
+    builder.resolve_label(goto_addr);
     builder.add(Insn::ResultRow {
         start: r_result,
         count: 1,
@@ -1213,7 +1265,7 @@ fn test_loop_with_ifnotzero() {
     });
     builder.add(Insn::IfNotZero {
         src: r_counter,
-        target: loop_start.raw(),
+        target: loop_start.into(),
     });
 
     builder.add(Insn::ResultRow {
@@ -1250,20 +1302,22 @@ fn test_ifpos_instruction() {
         dest: r_result,
     });
 
-    let ifpos_addr = builder.add(Insn::IfPos {
+    let ifpos_addr = builder.make_label();
+    builder.add(Insn::IfPos {
         src: r1,
-        target: 0,
+        target: ifpos_addr,
         decrement: 0,
     });
-    let goto_addr = builder.add(Insn::Goto { target: 0 });
+    let goto_addr = builder.make_label();
+    builder.add(Insn::Goto { target: goto_addr });
 
-    builder.jump_here(ifpos_addr);
+    builder.resolve_label(ifpos_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
     });
 
-    builder.jump_here(goto_addr);
+    builder.resolve_label(goto_addr);
     builder.add(Insn::ResultRow {
         start: r_result,
         count: 1,
@@ -1306,7 +1360,7 @@ fn test_ifnotzero_instruction() {
     // IfNotZero checks if counter != 0, decrements, and jumps if it was not zero
     builder.add(Insn::IfNotZero {
         src: r_counter,
-        target: loop_start.raw(),
+        target: loop_start.into(),
     });
 
     builder.add(Insn::ResultRow {
@@ -1370,19 +1424,21 @@ fn test_all_comparisons() {
                 dest: r_result,
             });
 
-            let eq_addr = builder.add(Insn::Eq {
+            let eq_addr = builder.make_label();
+            builder.add(Insn::Eq {
                 lhs: r1,
                 rhs: r2,
-                target: 0,
+                target: eq_addr,
                 flags: CmpFlags::default(),
             });
-            let skip = builder.add(Insn::Goto { target: 0 });
-            builder.jump_here(eq_addr);
+            let skip = builder.make_label();
+            builder.add(Insn::Goto { target: skip });
+            builder.resolve_label(eq_addr);
             builder.add(Insn::Integer {
                 value: 1,
                 dest: r_result,
             });
-            builder.jump_here(skip);
+            builder.resolve_label(skip);
             builder.add(Insn::ResultRow {
                 start: r_result,
                 count: 1,
@@ -1415,19 +1471,21 @@ fn test_all_comparisons() {
                 dest: r_result,
             });
 
-            let ne_addr = builder.add(Insn::Ne {
+            let ne_addr = builder.make_label();
+            builder.add(Insn::Ne {
                 lhs: r1,
                 rhs: r2,
-                target: 0,
+                target: ne_addr,
                 flags: CmpFlags::default(),
             });
-            let skip = builder.add(Insn::Goto { target: 0 });
-            builder.jump_here(ne_addr);
+            let skip = builder.make_label();
+            builder.add(Insn::Goto { target: skip });
+            builder.resolve_label(ne_addr);
             builder.add(Insn::Integer {
                 value: 1,
                 dest: r_result,
             });
-            builder.jump_here(skip);
+            builder.resolve_label(skip);
             builder.add(Insn::ResultRow {
                 start: r_result,
                 count: 1,
@@ -1460,19 +1518,21 @@ fn test_all_comparisons() {
                 dest: r_result,
             });
 
-            let lt_addr = builder.add(Insn::Lt {
+            let lt_addr = builder.make_label();
+            builder.add(Insn::Lt {
                 lhs: r1,
                 rhs: r2,
-                target: 0,
+                target: lt_addr,
                 flags: CmpFlags::default(),
             });
-            let skip = builder.add(Insn::Goto { target: 0 });
-            builder.jump_here(lt_addr);
+            let skip = builder.make_label();
+            builder.add(Insn::Goto { target: skip });
+            builder.resolve_label(lt_addr);
             builder.add(Insn::Integer {
                 value: 1,
                 dest: r_result,
             });
-            builder.jump_here(skip);
+            builder.resolve_label(skip);
             builder.add(Insn::ResultRow {
                 start: r_result,
                 count: 1,
@@ -1505,19 +1565,21 @@ fn test_all_comparisons() {
                 dest: r_result,
             });
 
-            let le_addr = builder.add(Insn::Le {
+            let le_addr = builder.make_label();
+            builder.add(Insn::Le {
                 lhs: r1,
                 rhs: r2,
-                target: 0,
+                target: le_addr,
                 flags: CmpFlags::default(),
             });
-            let skip = builder.add(Insn::Goto { target: 0 });
-            builder.jump_here(le_addr);
+            let skip = builder.make_label();
+            builder.add(Insn::Goto { target: skip });
+            builder.resolve_label(le_addr);
             builder.add(Insn::Integer {
                 value: 1,
                 dest: r_result,
             });
-            builder.jump_here(skip);
+            builder.resolve_label(skip);
             builder.add(Insn::ResultRow {
                 start: r_result,
                 count: 1,
@@ -1550,19 +1612,21 @@ fn test_all_comparisons() {
                 dest: r_result,
             });
 
-            let gt_addr = builder.add(Insn::Gt {
+            let gt_addr = builder.make_label();
+            builder.add(Insn::Gt {
                 lhs: r1,
                 rhs: r2,
-                target: 0,
+                target: gt_addr,
                 flags: CmpFlags::default(),
             });
-            let skip = builder.add(Insn::Goto { target: 0 });
-            builder.jump_here(gt_addr);
+            let skip = builder.make_label();
+            builder.add(Insn::Goto { target: skip });
+            builder.resolve_label(gt_addr);
             builder.add(Insn::Integer {
                 value: 1,
                 dest: r_result,
             });
-            builder.jump_here(skip);
+            builder.resolve_label(skip);
             builder.add(Insn::ResultRow {
                 start: r_result,
                 count: 1,
@@ -1595,19 +1659,21 @@ fn test_all_comparisons() {
                 dest: r_result,
             });
 
-            let ge_addr = builder.add(Insn::Ge {
+            let ge_addr = builder.make_label();
+            builder.add(Insn::Ge {
                 lhs: r1,
                 rhs: r2,
-                target: 0,
+                target: ge_addr,
                 flags: CmpFlags::default(),
             });
-            let skip = builder.add(Insn::Goto { target: 0 });
-            builder.jump_here(ge_addr);
+            let skip = builder.make_label();
+            builder.add(Insn::Goto { target: skip });
+            builder.resolve_label(ge_addr);
             builder.add(Insn::Integer {
                 value: 1,
                 dest: r_result,
             });
-            builder.jump_here(skip);
+            builder.resolve_label(skip);
             builder.add(Insn::ResultRow {
                 start: r_result,
                 count: 1,
@@ -1664,49 +1730,55 @@ fn test_comparison_equal_values() {
     });
 
     // 7 == 7 -> true
-    let eq_addr = builder.add(Insn::Eq {
+    let eq_addr = builder.make_label();
+    builder.add(Insn::Eq {
         lhs: r1,
         rhs: r2,
-        target: 0,
+        target: eq_addr,
         flags: CmpFlags::default(),
     });
-    let eq_skip = builder.add(Insn::Goto { target: 0 });
-    builder.jump_here(eq_addr);
+    let eq_skip = builder.make_label();
+    builder.add(Insn::Goto { target: eq_skip });
+    builder.resolve_label(eq_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_eq,
     });
-    builder.jump_here(eq_skip);
+    builder.resolve_label(eq_skip);
 
     // 7 <= 7 -> true
-    let le_addr = builder.add(Insn::Le {
+    let le_addr = builder.make_label();
+    builder.add(Insn::Le {
         lhs: r1,
         rhs: r2,
-        target: 0,
+        target: le_addr,
         flags: CmpFlags::default(),
     });
-    let le_skip = builder.add(Insn::Goto { target: 0 });
-    builder.jump_here(le_addr);
+    let le_skip = builder.make_label();
+    builder.add(Insn::Goto { target: le_skip });
+    builder.resolve_label(le_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_le,
     });
-    builder.jump_here(le_skip);
+    builder.resolve_label(le_skip);
 
     // 7 >= 7 -> true
-    let ge_addr = builder.add(Insn::Ge {
+    let ge_addr = builder.make_label();
+    builder.add(Insn::Ge {
         lhs: r1,
         rhs: r2,
-        target: 0,
+        target: ge_addr,
         flags: CmpFlags::default(),
     });
-    let ge_skip = builder.add(Insn::Goto { target: 0 });
-    builder.jump_here(ge_addr);
+    let ge_skip = builder.make_label();
+    builder.add(Insn::Goto { target: ge_skip });
+    builder.resolve_label(ge_addr);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_ge,
     });
-    builder.jump_here(ge_skip);
+    builder.resolve_label(ge_skip);
 
     builder.add(Insn::ResultRow {
         start: r_eq,
@@ -2081,9 +2153,10 @@ fn test_gosub_return() {
         value: 1,
         dest: r_result,
     });
-    let gosub_addr = builder.add(Insn::Gosub {
+    let gosub_addr = builder.make_label();
+    builder.add(Insn::Gosub {
         return_reg: r_return,
-        target: 0,
+        target: gosub_addr,
     });
     builder.add(Insn::Integer {
         value: 3,
@@ -2096,7 +2169,7 @@ fn test_gosub_return() {
     builder.add(Insn::Halt);
 
     // Subroutine: Set result to 2 and return
-    builder.jump_here(gosub_addr);
+    builder.resolve_label(gosub_addr);
     builder.add(Insn::Integer {
         value: 2,
         dest: r_result,
@@ -2294,7 +2367,7 @@ fn test_factorial_5() {
     builder.add(Insn::Gt {
         lhs: r_n,
         rhs: r_one,
-        target: loop_start.raw(),
+        target: loop_start.into(),
         flags: CmpFlags::default(),
     });
 
@@ -2380,7 +2453,7 @@ fn test_fibonacci_sequence() {
     });
     builder.add(Insn::IfPos {
         src: r_count,
-        target: loop_start.raw(),
+        target: loop_start.into(),
         decrement: 0,
     });
 
@@ -2561,52 +2634,54 @@ fn test_fuzz_control_flow() {
             dest: r_cmp,
         });
 
-        let jump_addr = match cmp_type {
+        let jump_addr = builder.make_label();
+        match cmp_type {
             0 => builder.add(Insn::Eq {
                 lhs: r1,
                 rhs: r_cmp,
-                target: 0,
+                target: jump_addr,
                 flags: CmpFlags::default(),
             }),
             1 => builder.add(Insn::Ne {
                 lhs: r1,
                 rhs: r_cmp,
-                target: 0,
+                target: jump_addr,
                 flags: CmpFlags::default(),
             }),
             2 => builder.add(Insn::Lt {
                 lhs: r1,
                 rhs: r_cmp,
-                target: 0,
+                target: jump_addr,
                 flags: CmpFlags::default(),
             }),
             3 => builder.add(Insn::Le {
                 lhs: r1,
                 rhs: r_cmp,
-                target: 0,
+                target: jump_addr,
                 flags: CmpFlags::default(),
             }),
             4 => builder.add(Insn::Gt {
                 lhs: r1,
                 rhs: r_cmp,
-                target: 0,
+                target: jump_addr,
                 flags: CmpFlags::default(),
             }),
             _ => builder.add(Insn::Ge {
                 lhs: r1,
                 rhs: r_cmp,
-                target: 0,
+                target: jump_addr,
                 flags: CmpFlags::default(),
             }),
         };
 
-        let skip_addr = builder.add(Insn::Goto { target: 0 });
-        builder.jump_here(jump_addr);
+        let skip_addr = builder.make_label();
+        builder.add(Insn::Goto { target: skip_addr });
+        builder.resolve_label(jump_addr);
         builder.add(Insn::Integer {
             value: 1,
             dest: r_result,
         });
-        builder.jump_here(skip_addr);
+        builder.resolve_label(skip_addr);
 
         builder.add(Insn::ResultRow {
             start: r_result,
@@ -2681,7 +2756,7 @@ fn test_fuzz_long_programs() {
 
         // Allocate some registers
         let num_regs = rng.range(5, 20) as usize;
-        let regs: Vec<i32> = (0..num_regs).map(|_| builder.alloc_register()).collect();
+        let regs: Vec<Reg> = (0..num_regs).map(|_| builder.alloc_register()).collect();
 
         // Initialize registers with random values
         for (i, &r) in regs.iter().enumerate() {
@@ -2765,7 +2840,7 @@ fn test_fuzz_nested_loops() {
         });
         builder.add(Insn::IfNotZero {
             src: r_counter,
-            target: loop_start.raw(),
+            target: loop_start.into(),
         });
 
         builder.add(Insn::ResultRow {
@@ -2817,7 +2892,7 @@ fn test_many_result_rows() {
     builder.add(Insn::Lt {
         lhs: r_counter,
         rhs: r_limit,
-        target: loop_start.raw(),
+        target: loop_start.into(),
         flags: CmpFlags::default(),
     });
 
@@ -2914,7 +2989,9 @@ fn test_many_consecutive_jumps() {
     // Chain of 10 jumps
     let mut addrs = Vec::new();
     for _ in 0..10 {
-        addrs.push(builder.add(Insn::Goto { target: 0 }));
+        let label = builder.make_label();
+        builder.add(Insn::Goto { target: label });
+        addrs.push(label);
         builder.add(Insn::AddImm {
             dest: r1,
             value: 100,
@@ -2923,7 +3000,7 @@ fn test_many_consecutive_jumps() {
 
     // Patch all jumps to final destination
     for addr in addrs {
-        builder.jump_here(addr);
+        builder.resolve_label(addr);
     }
 
     builder.add(Insn::Integer {
@@ -3046,10 +3123,13 @@ fn test_fk_if_zero_opcode() {
     });
 
     // Statement counter starts at 0, so FkIfZero should jump
-    let fk_check = builder.add(Insn::Raw {
+    // Raw takes a plain address: the jump lands after the skipped Integer,
+    // two instructions past FkIfZero.
+    let fk_target = builder.current_addr().index() + 2;
+    builder.add(Insn::Raw {
         opcode: RawOpcode::FkIfZero,
-        p1: 0, // check statement counter
-        p2: 0, // jump target (will be patched)
+        p1: 0,         // check statement counter
+        p2: fk_target, // jump target
         p3: 0,
         p4: P4::None,
         p5: 0,
@@ -3062,7 +3142,7 @@ fn test_fk_if_zero_opcode() {
     });
 
     // Jump lands here
-    builder.jump_here(fk_check);
+    assert_eq!(builder.current_addr().index(), fk_target);
     builder.add(Insn::Integer {
         value: 1,
         dest: r_result,
@@ -3251,7 +3331,7 @@ fn test_cast_to_integer() {
     });
     builder.add(Insn::Cast {
         src: r1,
-        affinity: 'D' as i32,
+        affinity: Affinity::Integer,
     }); // 'D' is INTEGER affinity
     builder.add(Insn::ResultRow {
         start: r1,
@@ -3278,7 +3358,7 @@ fn test_cast_to_real() {
     });
     builder.add(Insn::Cast {
         src: r1,
-        affinity: 'E' as i32,
+        affinity: Affinity::Real,
     }); // 'E' is REAL affinity
     builder.add(Insn::ResultRow {
         start: r1,
@@ -3429,15 +3509,15 @@ fn test_zero_or_null_instruction_exists() {
     // ZeroOrNull has complex semantics involving integer detection and NULL handling
     // This test verifies the instruction variant exists
     let _ = Insn::ZeroOrNull {
-        src: 0,
-        dest: 1,
-        null_check: 0,
+        src: reg(2),
+        dest: reg(1),
+        null_check: reg(3),
     };
     assert_eq!(
         Insn::ZeroOrNull {
-            src: 0,
-            dest: 1,
-            null_check: 0
+            src: reg(2),
+            dest: reg(1),
+            null_check: reg(3)
         }
         .name(),
         "ZeroOrNull"
@@ -3463,9 +3543,10 @@ fn test_begin_subrtn() {
     });
 
     // Use Gosub to call subroutine
-    let gosub_addr = builder.add(Insn::Gosub {
+    let gosub_addr = builder.make_label();
+    builder.add(Insn::Gosub {
         return_reg: r_return,
-        target: 0,
+        target: gosub_addr,
     });
 
     // After subroutine returns, output result
@@ -3473,14 +3554,15 @@ fn test_begin_subrtn() {
         start: r_result,
         count: 1,
     });
-    let halt_addr = builder.add(Insn::Goto { target: 0 }); // Jump to halt
+    let halt_addr = builder.make_label();
+    builder.add(Insn::Goto { target: halt_addr }); // Jump to halt
 
     // Subroutine: BeginSubrtn, then the body. Gosub enters at the body, after
     // BeginSubrtn (which would clear the return address), as SQLite does.
     builder.add(Insn::BeginSubrtn {
         return_reg: r_return,
     });
-    builder.jump_here(gosub_addr);
+    builder.resolve_label(gosub_addr);
     builder.add(Insn::Integer {
         value: 42,
         dest: r_result,
@@ -3490,7 +3572,7 @@ fn test_begin_subrtn() {
     });
 
     // Halt
-    builder.jump_here(halt_addr);
+    builder.resolve_label(halt_addr);
     builder.add(Insn::Halt);
 
     let mut program = builder.finish(1).expect("Failed to finish program");
@@ -3907,7 +3989,7 @@ fn test_open_dup() {
     builder.add(Insn::NewRowid {
         cursor: cursor1,
         dest: r_key,
-        prev_rowid: 0,
+        prev_rowid: None,
     });
     builder.add(Insn::Insert {
         cursor: cursor1,
@@ -4047,7 +4129,7 @@ fn test_seek_end() {
         builder.add(Insn::NewRowid {
             cursor,
             dest: r_key,
-            prev_rowid: 0,
+            prev_rowid: None,
         });
         builder.add(Insn::Insert {
             cursor,
@@ -4073,7 +4155,7 @@ fn test_seek_end() {
     builder.add(Insn::NewRowid {
         cursor,
         dest: r_key,
-        prev_rowid: 0,
+        prev_rowid: None,
     });
     builder.add(Insn::Insert {
         cursor,
@@ -4161,7 +4243,7 @@ fn test_count_with_rows() {
         builder.add(Insn::NewRowid {
             cursor,
             dest: r_key,
-            prev_rowid: 0,
+            prev_rowid: None,
         });
         builder.add(Insn::Insert {
             cursor,
@@ -4220,7 +4302,7 @@ fn test_row_data() {
     builder.add(Insn::NewRowid {
         cursor,
         dest: r_key,
-        prev_rowid: 0,
+        prev_rowid: None,
     });
     builder.add(Insn::Insert {
         cursor,
@@ -4229,7 +4311,11 @@ fn test_row_data() {
     });
 
     // Rewind and get row data
-    let rewind_end = builder.add(Insn::Rewind { cursor, target: 0 });
+    let rewind_end = builder.make_label();
+    builder.add(Insn::Rewind {
+        cursor,
+        target: rewind_end,
+    });
     builder.add(Insn::RowData {
         cursor,
         dest: r_row,
@@ -4253,7 +4339,7 @@ fn test_row_data() {
         count: 1,
     });
 
-    builder.jump_here(rewind_end);
+    builder.resolve_label(rewind_end);
     builder.add(Insn::Close { cursor });
     builder.add(Insn::Halt);
 
@@ -4381,13 +4467,33 @@ fn test_max_pgcnt() {
 #[test]
 fn test_subtype_instructions_exist() {
     // Subtype operations manage the subtype flag on values
-    let _ = Insn::ClrSubtype { src: 1 };
-    let _ = Insn::GetSubtype { src: 1, dest: 2 };
-    let _ = Insn::SetSubtype { src: 1, dest: 2 };
+    let _ = Insn::ClrSubtype { src: reg(1) };
+    let _ = Insn::GetSubtype {
+        src: reg(1),
+        dest: reg(2),
+    };
+    let _ = Insn::SetSubtype {
+        src: reg(1),
+        dest: reg(2),
+    };
 
-    assert_eq!(Insn::ClrSubtype { src: 1 }.name(), "ClrSubtype");
-    assert_eq!(Insn::GetSubtype { src: 1, dest: 2 }.name(), "GetSubtype");
-    assert_eq!(Insn::SetSubtype { src: 1, dest: 2 }.name(), "SetSubtype");
+    assert_eq!(Insn::ClrSubtype { src: reg(1) }.name(), "ClrSubtype");
+    assert_eq!(
+        Insn::GetSubtype {
+            src: reg(1),
+            dest: reg(2)
+        }
+        .name(),
+        "GetSubtype"
+    );
+    assert_eq!(
+        Insn::SetSubtype {
+            src: reg(1),
+            dest: reg(2)
+        }
+        .name(),
+        "SetSubtype"
+    );
 }
 
 #[test]
@@ -4395,49 +4501,75 @@ fn test_subtype_raw_opcodes() {
     use sqlite_vdbe::RawOpcode;
 
     assert_eq!(
-        Insn::ClrSubtype { src: 1 }.raw_opcode(),
+        Insn::ClrSubtype { src: reg(1) }.raw_opcode(),
         RawOpcode::ClrSubtype as u8
     );
     assert_eq!(
-        Insn::GetSubtype { src: 1, dest: 2 }.raw_opcode(),
+        Insn::GetSubtype {
+            src: reg(1),
+            dest: reg(2)
+        }
+        .raw_opcode(),
         RawOpcode::GetSubtype as u8
     );
     assert_eq!(
-        Insn::SetSubtype { src: 1, dest: 2 }.raw_opcode(),
+        Insn::SetSubtype {
+            src: reg(1),
+            dest: reg(2)
+        }
+        .raw_opcode(),
         RawOpcode::SetSubtype as u8
     );
 }
 
 #[test]
 fn test_subtype_display() {
-    assert_eq!(format!("{}", Insn::ClrSubtype { src: 1 }), "ClrSubtype");
     assert_eq!(
-        format!("{}", Insn::GetSubtype { src: 1, dest: 2 }),
+        format!("{}", Insn::ClrSubtype { src: reg(1) }),
+        "ClrSubtype"
+    );
+    assert_eq!(
+        format!(
+            "{}",
+            Insn::GetSubtype {
+                src: reg(1),
+                dest: reg(2)
+            }
+        ),
         "GetSubtype"
     );
     assert_eq!(
-        format!("{}", Insn::SetSubtype { src: 1, dest: 2 }),
+        format!(
+            "{}",
+            Insn::SetSubtype {
+                src: reg(1),
+                dest: reg(2)
+            }
+        ),
         "SetSubtype"
     );
 }
 
 #[test]
 fn test_subtype_debug() {
-    let clr = Insn::ClrSubtype { src: 5 };
+    let clr = Insn::ClrSubtype { src: reg(5) };
     let debug_str = format!("{:?}", clr);
     assert!(debug_str.contains("ClrSubtype"));
-    assert!(debug_str.contains("src: 5"));
+    assert!(debug_str.contains("src: Reg(5)"));
 
-    let get = Insn::GetSubtype { src: 1, dest: 2 };
+    let get = Insn::GetSubtype {
+        src: reg(1),
+        dest: reg(2),
+    };
     let debug_str = format!("{:?}", get);
     assert!(debug_str.contains("GetSubtype"));
-    assert!(debug_str.contains("src: 1"));
-    assert!(debug_str.contains("dest: 2"));
+    assert!(debug_str.contains("src: Reg(1)"));
+    assert!(debug_str.contains("dest: Reg(2)"));
 }
 
 #[test]
 fn test_subtype_clone() {
-    let clr = Insn::ClrSubtype { src: 5 };
+    let clr = Insn::ClrSubtype { src: reg(5) };
     let cloned = clr.clone();
     assert_eq!(clr.raw_opcode(), cloned.raw_opcode());
 }
@@ -4448,11 +4580,11 @@ fn test_subtype_clone() {
 
 #[test]
 fn test_cursor_lock_instructions_exist() {
-    let _ = Insn::CursorLock { cursor: 0 };
-    let _ = Insn::CursorUnlock { cursor: 0 };
+    let _ = Insn::CursorLock { cursor: cur(0) };
+    let _ = Insn::CursorUnlock { cursor: cur(0) };
 
-    assert_eq!(Insn::CursorLock { cursor: 0 }.name(), "CursorLock");
-    assert_eq!(Insn::CursorUnlock { cursor: 0 }.name(), "CursorUnlock");
+    assert_eq!(Insn::CursorLock { cursor: cur(0) }.name(), "CursorLock");
+    assert_eq!(Insn::CursorUnlock { cursor: cur(0) }.name(), "CursorUnlock");
 }
 
 #[test]
@@ -4460,20 +4592,23 @@ fn test_cursor_lock_raw_opcodes() {
     use sqlite_vdbe::RawOpcode;
 
     assert_eq!(
-        Insn::CursorLock { cursor: 0 }.raw_opcode(),
+        Insn::CursorLock { cursor: cur(0) }.raw_opcode(),
         RawOpcode::CursorLock as u8
     );
     assert_eq!(
-        Insn::CursorUnlock { cursor: 0 }.raw_opcode(),
+        Insn::CursorUnlock { cursor: cur(0) }.raw_opcode(),
         RawOpcode::CursorUnlock as u8
     );
 }
 
 #[test]
 fn test_cursor_lock_display() {
-    assert_eq!(format!("{}", Insn::CursorLock { cursor: 0 }), "CursorLock");
     assert_eq!(
-        format!("{}", Insn::CursorUnlock { cursor: 0 }),
+        format!("{}", Insn::CursorLock { cursor: cur(0) }),
+        "CursorLock"
+    );
+    assert_eq!(
+        format!("{}", Insn::CursorUnlock { cursor: cur(0) }),
         "CursorUnlock"
     );
 }
@@ -4561,12 +4696,12 @@ fn test_reset_count_display() {
 fn test_incr_vacuum_instruction_exists() {
     let _ = Insn::IncrVacuum {
         db_num: 0,
-        target: 5,
+        target: label(5),
     };
     assert_eq!(
         Insn::IncrVacuum {
             db_num: 0,
-            target: 5
+            target: label(5)
         }
         .name(),
         "IncrVacuum"
@@ -4580,7 +4715,7 @@ fn test_incr_vacuum_raw_opcode() {
     assert_eq!(
         Insn::IncrVacuum {
             db_num: 0,
-            target: 5
+            target: label(5)
         }
         .raw_opcode(),
         RawOpcode::IncrVacuum as u8
@@ -4594,7 +4729,7 @@ fn test_incr_vacuum_display() {
             "{}",
             Insn::IncrVacuum {
                 db_num: 0,
-                target: 5
+                target: label(5)
             }
         ),
         "IncrVacuum"
@@ -4608,15 +4743,15 @@ fn test_incr_vacuum_display() {
 #[test]
 fn test_if_size_between_instruction_exists() {
     let _ = Insn::IfSizeBetween {
-        cursor: 0,
-        target: 5,
+        cursor: cur(0),
+        target: label(5),
         lower: 10,
         upper: 100,
     };
     assert_eq!(
         Insn::IfSizeBetween {
-            cursor: 0,
-            target: 5,
+            cursor: cur(0),
+            target: label(5),
             lower: 10,
             upper: 100
         }
@@ -4631,8 +4766,8 @@ fn test_if_size_between_raw_opcode() {
 
     assert_eq!(
         Insn::IfSizeBetween {
-            cursor: 0,
-            target: 5,
+            cursor: cur(0),
+            target: label(5),
             lower: 10,
             upper: 100
         }
@@ -4647,8 +4782,8 @@ fn test_if_size_between_display() {
         format!(
             "{}",
             Insn::IfSizeBetween {
-                cursor: 0,
-                target: 5,
+                cursor: cur(0),
+                target: label(5),
                 lower: 10,
                 upper: 100
             }
@@ -4664,13 +4799,13 @@ fn test_if_size_between_display() {
 #[test]
 fn test_if_empty_instruction_exists() {
     let _ = Insn::IfEmpty {
-        cursor: 0,
-        target: 5,
+        cursor: cur(0),
+        target: label(5),
     };
     assert_eq!(
         Insn::IfEmpty {
-            cursor: 0,
-            target: 5
+            cursor: cur(0),
+            target: label(5)
         }
         .name(),
         "IfEmpty"
@@ -4683,8 +4818,8 @@ fn test_if_empty_raw_opcode() {
 
     assert_eq!(
         Insn::IfEmpty {
-            cursor: 0,
-            target: 5
+            cursor: cur(0),
+            target: label(5)
         }
         .raw_opcode(),
         RawOpcode::IfEmpty as u8
@@ -4697,8 +4832,8 @@ fn test_if_empty_display() {
         format!(
             "{}",
             Insn::IfEmpty {
-                cursor: 0,
-                target: 5
+                cursor: cur(0),
+                target: label(5)
             }
         ),
         "IfEmpty"
@@ -4741,8 +4876,18 @@ fn test_trace_raw_opcode() {
 
 #[test]
 fn test_mem_max_instruction_exists() {
-    let _ = Insn::MemMax { accum: 1, value: 2 };
-    assert_eq!(Insn::MemMax { accum: 1, value: 2 }.name(), "MemMax");
+    let _ = Insn::MemMax {
+        accum: reg(1),
+        value: reg(2),
+    };
+    assert_eq!(
+        Insn::MemMax {
+            accum: reg(1),
+            value: reg(2)
+        }
+        .name(),
+        "MemMax"
+    );
 }
 
 #[test]
@@ -4750,14 +4895,27 @@ fn test_mem_max_raw_opcode() {
     use sqlite_vdbe::RawOpcode;
 
     assert_eq!(
-        Insn::MemMax { accum: 1, value: 2 }.raw_opcode(),
+        Insn::MemMax {
+            accum: reg(1),
+            value: reg(2)
+        }
+        .raw_opcode(),
         RawOpcode::MemMax as u8
     );
 }
 
 #[test]
 fn test_mem_max_display() {
-    assert_eq!(format!("{}", Insn::MemMax { accum: 1, value: 2 }), "MemMax");
+    assert_eq!(
+        format!(
+            "{}",
+            Insn::MemMax {
+                accum: reg(1),
+                value: reg(2)
+            }
+        ),
+        "MemMax"
+    );
 }
 
 // ============================================================================
@@ -4767,15 +4925,15 @@ fn test_mem_max_display() {
 #[test]
 fn test_offset_limit_instruction_exists() {
     let _ = Insn::OffsetLimit {
-        limit: 1,
-        dest: 2,
-        offset: 3,
+        limit: reg(1),
+        dest: reg(2),
+        offset: reg(3),
     };
     assert_eq!(
         Insn::OffsetLimit {
-            limit: 1,
-            dest: 2,
-            offset: 3
+            limit: reg(1),
+            dest: reg(2),
+            offset: reg(3)
         }
         .name(),
         "OffsetLimit"
@@ -4788,9 +4946,9 @@ fn test_offset_limit_raw_opcode() {
 
     assert_eq!(
         Insn::OffsetLimit {
-            limit: 1,
-            dest: 2,
-            offset: 3
+            limit: reg(1),
+            dest: reg(2),
+            offset: reg(3)
         }
         .raw_opcode(),
         RawOpcode::OffsetLimit as u8
@@ -4803,9 +4961,9 @@ fn test_offset_limit_display() {
         format!(
             "{}",
             Insn::OffsetLimit {
-                limit: 1,
-                dest: 2,
-                offset: 3
+                limit: reg(1),
+                dest: reg(2),
+                offset: reg(3)
             }
         ),
         "OffsetLimit"
@@ -4819,14 +4977,14 @@ fn test_offset_limit_display() {
 #[test]
 fn test_release_reg_instruction_exists() {
     let _ = Insn::ReleaseReg {
-        start: 1,
+        start: reg(1),
         count: 5,
         mask: 0,
         flags: 0,
     };
     assert_eq!(
         Insn::ReleaseReg {
-            start: 1,
+            start: reg(1),
             count: 5,
             mask: 0,
             flags: 0
@@ -4842,7 +5000,7 @@ fn test_release_reg_raw_opcode() {
 
     assert_eq!(
         Insn::ReleaseReg {
-            start: 1,
+            start: reg(1),
             count: 5,
             mask: 0,
             flags: 0
@@ -4858,7 +5016,7 @@ fn test_release_reg_display() {
         format!(
             "{}",
             Insn::ReleaseReg {
-                start: 1,
+                start: reg(1),
                 count: 5,
                 mask: 0,
                 flags: 0
@@ -4875,43 +5033,43 @@ fn test_release_reg_display() {
 #[test]
 fn test_rowset_instructions_exist() {
     let _ = Insn::RowSetAdd {
-        rowset: 1,
-        value: 2,
+        rowset: reg(1),
+        value: reg(2),
     };
     let _ = Insn::RowSetRead {
-        rowset: 1,
-        target: 5,
-        dest: 3,
+        rowset: reg(1),
+        target: label(5),
+        dest: reg(3),
     };
     let _ = Insn::RowSetTest {
-        rowset: 1,
-        target: 5,
-        value: 3,
+        rowset: reg(1),
+        target: label(5),
+        value: reg(3),
         set_num: 0,
     };
 
     assert_eq!(
         Insn::RowSetAdd {
-            rowset: 1,
-            value: 2
+            rowset: reg(1),
+            value: reg(2)
         }
         .name(),
         "RowSetAdd"
     );
     assert_eq!(
         Insn::RowSetRead {
-            rowset: 1,
-            target: 5,
-            dest: 3
+            rowset: reg(1),
+            target: label(5),
+            dest: reg(3)
         }
         .name(),
         "RowSetRead"
     );
     assert_eq!(
         Insn::RowSetTest {
-            rowset: 1,
-            target: 5,
-            value: 3,
+            rowset: reg(1),
+            target: label(5),
+            value: reg(3),
             set_num: 0
         }
         .name(),
@@ -4925,26 +5083,26 @@ fn test_rowset_raw_opcodes() {
 
     assert_eq!(
         Insn::RowSetAdd {
-            rowset: 1,
-            value: 2
+            rowset: reg(1),
+            value: reg(2)
         }
         .raw_opcode(),
         RawOpcode::RowSetAdd as u8
     );
     assert_eq!(
         Insn::RowSetRead {
-            rowset: 1,
-            target: 5,
-            dest: 3
+            rowset: reg(1),
+            target: label(5),
+            dest: reg(3)
         }
         .raw_opcode(),
         RawOpcode::RowSetRead as u8
     );
     assert_eq!(
         Insn::RowSetTest {
-            rowset: 1,
-            target: 5,
-            value: 3,
+            rowset: reg(1),
+            target: label(5),
+            value: reg(3),
             set_num: 0
         }
         .raw_opcode(),
@@ -4958,8 +5116,8 @@ fn test_rowset_display() {
         format!(
             "{}",
             Insn::RowSetAdd {
-                rowset: 1,
-                value: 2
+                rowset: reg(1),
+                value: reg(2)
             }
         ),
         "RowSetAdd"
@@ -4968,9 +5126,9 @@ fn test_rowset_display() {
         format!(
             "{}",
             Insn::RowSetRead {
-                rowset: 1,
-                target: 5,
-                dest: 3
+                rowset: reg(1),
+                target: label(5),
+                dest: reg(3)
             }
         ),
         "RowSetRead"
@@ -4979,9 +5137,9 @@ fn test_rowset_display() {
         format!(
             "{}",
             Insn::RowSetTest {
-                rowset: 1,
-                target: 5,
-                value: 3,
+                rowset: reg(1),
+                target: label(5),
+                value: reg(3),
                 set_num: 0
             }
         ),
@@ -4996,21 +5154,21 @@ fn test_rowset_display() {
 #[test]
 fn test_filter_instructions_exist() {
     let _ = Insn::FilterAdd {
-        filter: 1,
-        key_start: 2,
+        filter: reg(1),
+        key_start: reg(2),
         key_count: 3,
     };
     let _ = Insn::Filter {
-        filter: 1,
-        target: 5,
-        key_start: 2,
+        filter: reg(1),
+        target: label(5),
+        key_start: reg(2),
         key_count: 3,
     };
 
     assert_eq!(
         Insn::FilterAdd {
-            filter: 1,
-            key_start: 2,
+            filter: reg(1),
+            key_start: reg(2),
             key_count: 3
         }
         .name(),
@@ -5018,9 +5176,9 @@ fn test_filter_instructions_exist() {
     );
     assert_eq!(
         Insn::Filter {
-            filter: 1,
-            target: 5,
-            key_start: 2,
+            filter: reg(1),
+            target: label(5),
+            key_start: reg(2),
             key_count: 3
         }
         .name(),
@@ -5034,8 +5192,8 @@ fn test_filter_raw_opcodes() {
 
     assert_eq!(
         Insn::FilterAdd {
-            filter: 1,
-            key_start: 2,
+            filter: reg(1),
+            key_start: reg(2),
             key_count: 3
         }
         .raw_opcode(),
@@ -5043,9 +5201,9 @@ fn test_filter_raw_opcodes() {
     );
     assert_eq!(
         Insn::Filter {
-            filter: 1,
-            target: 5,
-            key_start: 2,
+            filter: reg(1),
+            target: label(5),
+            key_start: reg(2),
             key_count: 3
         }
         .raw_opcode(),
@@ -5059,8 +5217,8 @@ fn test_filter_display() {
         format!(
             "{}",
             Insn::FilterAdd {
-                filter: 1,
-                key_start: 2,
+                filter: reg(1),
+                key_start: reg(2),
                 key_count: 3
             }
         ),
@@ -5070,9 +5228,9 @@ fn test_filter_display() {
         format!(
             "{}",
             Insn::Filter {
-                filter: 1,
-                target: 5,
-                key_start: 2,
+                filter: reg(1),
+                target: label(5),
+                key_start: reg(2),
                 key_count: 3
             }
         ),
@@ -5086,8 +5244,8 @@ fn test_filter_display() {
 
 #[test]
 fn test_else_eq_instruction_exists() {
-    let _ = Insn::ElseEq { target: 5 };
-    assert_eq!(Insn::ElseEq { target: 5 }.name(), "ElseEq");
+    let _ = Insn::ElseEq { target: label(5) };
+    assert_eq!(Insn::ElseEq { target: label(5) }.name(), "ElseEq");
 }
 
 #[test]
@@ -5095,14 +5253,14 @@ fn test_else_eq_raw_opcode() {
     use sqlite_vdbe::RawOpcode;
 
     assert_eq!(
-        Insn::ElseEq { target: 5 }.raw_opcode(),
+        Insn::ElseEq { target: label(5) }.raw_opcode(),
         RawOpcode::ElseEq as u8
     );
 }
 
 #[test]
 fn test_else_eq_display() {
-    assert_eq!(format!("{}", Insn::ElseEq { target: 5 }), "ElseEq");
+    assert_eq!(format!("{}", Insn::ElseEq { target: label(5) }), "ElseEq");
 }
 
 // ============================================================================
@@ -5132,22 +5290,25 @@ fn test_permutation_display() {
 
 #[test]
 fn test_cursor_hint_instruction_exists() {
-    let _ = Insn::CursorHint { cursor: 0 };
-    assert_eq!(Insn::CursorHint { cursor: 0 }.name(), "CursorHint");
+    let _ = Insn::CursorHint { cursor: cur(0) };
+    assert_eq!(Insn::CursorHint { cursor: cur(0) }.name(), "CursorHint");
 }
 
 #[test]
 fn test_cursor_hint_raw_opcode() {
     use sqlite_vdbe::RawOpcode;
     assert_eq!(
-        Insn::CursorHint { cursor: 0 }.raw_opcode(),
+        Insn::CursorHint { cursor: cur(0) }.raw_opcode(),
         RawOpcode::CursorHint as u8
     );
 }
 
 #[test]
 fn test_cursor_hint_display() {
-    assert_eq!(format!("{}", Insn::CursorHint { cursor: 0 }), "CursorHint");
+    assert_eq!(
+        format!("{}", Insn::CursorHint { cursor: cur(0) }),
+        "CursorHint"
+    );
 }
 
 // ============================================================================

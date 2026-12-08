@@ -9,7 +9,7 @@
 //! system, run with `ulimit -c 0`.
 
 use ephyra::prelude::*;
-use sqlite_vdbe::{Affinity, Connection, Insn, KeyInfo};
+use sqlite_vdbe::{Affinity, Connection, Cursor, Insn, KeyInfo, Label, Reg};
 
 const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
 
@@ -69,12 +69,30 @@ fn cases() -> BoxGen<Case> {
     case.boxed()
 }
 
-fn insn(c: &Case) -> Insn {
+/// The handles a case's numbers name: register `r` is `base + (r - 1)`
+/// (`base` is register 1), `c0` is cursor 0 and `c1` cursor 1 (when the
+/// kind allocates it), and `top` is a label for an instruction already added.
+struct Handles {
+    base: Reg,
+    c0: Cursor,
+    c1: Option<Cursor>,
+    top: Label,
+}
+
+impl Handles {
+    fn reg(&self, r: i32) -> Reg {
+        self.base + (r - 1)
+    }
+}
+
+fn insn(c: &Case, h: &Handles) -> Insn {
     let [a, b, d] = c.regs;
+    let column = a;
+    let (a, b, d) = (h.reg(a), h.reg(b), h.reg(d));
     let n = c.count;
     match KINDS[c.kind] {
         "Variable" => Insn::Variable {
-            param: [0, -1, 32767, 40000, 65536][a as usize % 5],
+            param: [0, -1, 32767, 40000, 65536][c.regs[0] as usize % 5],
             dest: d,
         },
         "Affinity" => Insn::Affinity {
@@ -82,11 +100,11 @@ fn insn(c: &Case) -> Insn {
             affinities: vec![Affinity::Text; n as usize],
         },
         "OpenAutoindex" => Insn::OpenAutoindex {
-            cursor: 0,
+            cursor: h.c0,
             key_info: KeyInfo::new(n as usize),
         },
         "SorterOpen" => Insn::SorterOpen {
-            cursor: 0,
+            cursor: h.c0,
             key_info: KeyInfo::new(n as usize),
         },
         "Compare" => Insn::Compare {
@@ -96,17 +114,17 @@ fn insn(c: &Case) -> Insn {
         },
         "SeekScan" => Insn::SeekScan {
             steps: n,
-            target: 0,
+            target: h.top,
         },
         // On a sorted sorter at cursor 1, with cursor 0 never opened.
         "SorterData" => Insn::SorterData {
-            cursor: 1,
+            cursor: h.c1.unwrap(),
             dest: d,
             pseudo_cursor: None,
         },
         // On sqlite_schema (a table b-tree), as an index.
         "ReopenIdx" => Insn::ReopenIdx {
-            cursor: 0,
+            cursor: h.c0,
             root_page: 1,
             db_num: 0,
             key_info: KeyInfo::new(1).with_extra(1),
@@ -149,18 +167,22 @@ fn insn(c: &Case) -> Insn {
             accum: d,
         },
         "IdxDelete" => Insn::IdxDelete {
-            cursor: 0,
+            cursor: h.c0,
             key: a,
             num_fields: 1,
         },
         "ColumnPast" | "ColumnUnopened" | "ColumnSorter" => Insn::Column {
-            cursor: 0,
-            column: if KINDS[c.kind] == "ColumnPast" { a } else { 0 },
+            cursor: h.c0,
+            column: if KINDS[c.kind] == "ColumnPast" {
+                column
+            } else {
+                0
+            },
             dest: d,
         },
         "OpenDup" => Insn::OpenDup {
-            cursor: 1,
-            orig_cursor: 0,
+            cursor: h.c1.unwrap(),
+            orig_cursor: h.c0,
         },
         k => unreachable!("{k}"),
     }
@@ -170,15 +192,27 @@ fn insn(c: &Case) -> Insn {
 fn run_case(c: &Case) {
     let mut conn = Connection::open_in_memory().unwrap();
     let mut b = conn.new_program().unwrap();
-    b.alloc_registers(8);
-    b.alloc_cursor();
-    b.add(Insn::Integer { value: 1, dest: 1 });
+    let base = b.alloc_registers(8);
+    let c0 = b.alloc_cursor();
+    let mut h = Handles {
+        base,
+        c0,
+        c1: None,
+        // Address 1, the first instruction; only SeekScan jumps to it, and
+        // `finish` rejects that case (Halt follows, not a SeekGE).
+        top: b
+            .add(Insn::Integer {
+                value: 1,
+                dest: base,
+            })
+            .into(),
+    };
     // A one-column record in register 2.
     let record = |b: &mut sqlite_vdbe::ProgramBuilder| {
         b.add(Insn::MakeRecord {
-            start: 1,
+            start: base,
             count: 1,
-            dest: 2,
+            dest: base + 1,
             affinities: vec![],
         });
     };
@@ -186,49 +220,52 @@ fn run_case(c: &Case) {
     match KINDS[c.kind] {
         "ColumnPast" => {
             b.add(Insn::OpenEphemeral {
-                cursor: 0,
+                cursor: c0,
                 num_columns: 1,
             });
             record(&mut b);
             b.add(Insn::NewRowid {
-                cursor: 0,
-                dest: 3,
-                prev_rowid: 0,
+                cursor: c0,
+                dest: base + 2,
+                prev_rowid: None,
             });
             b.add(Insn::Insert {
-                cursor: 0,
-                data: 2,
-                rowid: 3,
+                cursor: c0,
+                data: base + 1,
+                rowid: base + 2,
             });
             b.add(Insn::Rewind {
-                cursor: 0,
+                cursor: c0,
                 target: end,
             });
         }
         "ColumnSorter" => {
             b.add(Insn::SorterOpen {
-                cursor: 0,
+                cursor: c0,
                 key_info: KeyInfo::new(1),
             });
             record(&mut b);
-            b.add(Insn::SorterInsert { cursor: 0, key: 2 });
+            b.add(Insn::SorterInsert {
+                cursor: c0,
+                key: base + 1,
+            });
             b.add(Insn::SorterSort {
-                cursor: 0,
+                cursor: c0,
                 target: end,
             });
         }
         "OpenDup" => {
-            b.alloc_cursor();
+            h.c1 = Some(b.alloc_cursor());
             b.add(Insn::OpenPseudo {
-                cursor: 0,
-                content: 2,
+                cursor: c0,
+                content: base + 1,
                 num_columns: 1,
             });
         }
         _ => {}
     }
     if ["ColumnPast", "ColumnUnopened", "ColumnSorter", "OpenDup"].contains(&KINDS[c.kind]) {
-        b.add(insn(c));
+        b.add(insn(c, &h));
         b.resolve_label(end);
         b.add(Insn::Halt);
         if let Ok(mut p) = b.finish(0) {
@@ -239,26 +276,27 @@ fn run_case(c: &Case) {
     b.resolve_label(end);
     if KINDS[c.kind] == "SorterData" {
         let sorter = b.alloc_cursor();
+        h.c1 = Some(sorter);
         let end = b.make_label();
         b.add(Insn::SorterOpen {
             cursor: sorter,
             key_info: KeyInfo::new(1),
         });
         b.add(Insn::MakeRecord {
-            start: 1,
+            start: base,
             count: 1,
-            dest: 2,
+            dest: base + 1,
             affinities: vec![],
         });
         b.add(Insn::SorterInsert {
             cursor: sorter,
-            key: 2,
+            key: base + 1,
         });
         b.add(Insn::SorterSort {
             cursor: sorter,
             target: end,
         });
-        b.add(insn(c));
+        b.add(insn(c, &h));
         b.resolve_label(end);
         b.add(Insn::Halt);
         if let Ok(mut p) = b.finish(0) {
@@ -270,18 +308,18 @@ fn run_case(c: &Case) {
         let n = c.count;
         b.add(Insn::AggStep {
             name: WINDOW_AGGREGATES[n as usize].into(),
-            args: c.regs[0],
+            args: h.reg(c.regs[0]),
             num_args: n,
-            accum: c.regs[2],
+            accum: h.reg(c.regs[2]),
         });
     }
     if KINDS[c.kind] == "IdxDelete" {
         b.add(Insn::OpenEphemeralIndex {
-            cursor: 0,
+            cursor: c0,
             key_info: KeyInfo::new(1),
         });
     }
-    b.add(insn(c));
+    b.add(insn(c, &h));
     b.add(Insn::Halt);
     if let Ok(mut p) = b.finish(0) {
         let _ = p.step();
