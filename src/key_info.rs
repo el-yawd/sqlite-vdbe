@@ -3,6 +3,7 @@
 /// A collating sequence: how two TEXT values compare. Other values compare
 /// the same under every collation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Collation {
     /// Byte by byte (`memcmp`).
     #[default]

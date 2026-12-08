@@ -30,11 +30,7 @@ use crate::error::{Error, Result};
 use crate::ffi;
 use crate::insn::{Insn, InsnP4, RawOpcode};
 use crate::key_info::{Collation, KeyInfo};
-use crate::value::Value;
-
-// Re-export for backwards compatibility
-#[doc(hidden)]
-pub use crate::insn::RawOpcode as Opcode;
+use crate::value::{Value, ValueType};
 
 /// Address of an instruction in the VDBE program
 ///
@@ -606,91 +602,6 @@ impl ProgramBuilder {
         unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
     }
 
-    /// Add an opcode with no operands
-    ///
-    /// **Deprecated**: Use `add(Insn::...)` instead.
-    ///
-    /// Returns the address of the added instruction.
-    pub fn add_op0(&mut self, op: Opcode) -> Address {
-        let addr = unsafe { ffi::sqlite3VdbeAddOp0(self.raw, op as i32) };
-        Address(addr)
-    }
-
-    /// Add an opcode with one operand (P1)
-    ///
-    /// Returns the address of the added instruction.
-    pub fn add_op1(&mut self, op: Opcode, p1: i32) -> Address {
-        let addr = unsafe { ffi::sqlite3VdbeAddOp1(self.raw, op as i32, p1) };
-        Address(addr)
-    }
-
-    /// Add an opcode with two operands (P1, P2)
-    ///
-    /// Returns the address of the added instruction.
-    pub fn add_op2(&mut self, op: Opcode, p1: i32, p2: i32) -> Address {
-        let addr = unsafe { ffi::sqlite3VdbeAddOp2(self.raw, op as i32, p1, p2) };
-        Address(addr)
-    }
-
-    /// Add an opcode with three operands (P1, P2, P3)
-    ///
-    /// Returns the address of the added instruction.
-    pub fn add_op3(&mut self, op: Opcode, p1: i32, p2: i32, p3: i32) -> Address {
-        let addr = unsafe { ffi::sqlite3VdbeAddOp3(self.raw, op as i32, p1, p2, p3) };
-        Address(addr)
-    }
-
-    /// Add an opcode with P4 as a 32-bit integer
-    ///
-    /// Returns the address of the added instruction.
-    pub fn add_op4_int(&mut self, op: Opcode, p1: i32, p2: i32, p3: i32, p4: i32) -> Address {
-        let addr = unsafe { ffi::sqlite3VdbeAddOp4Int(self.raw, op as i32, p1, p2, p3, p4) };
-        Address(addr)
-    }
-
-    /// Add an opcode with P4 as a string
-    ///
-    /// The string is copied into SQLite-managed memory.
-    /// Returns the address of the added instruction.
-    pub fn add_op4_str(
-        &mut self,
-        op: Opcode,
-        p1: i32,
-        p2: i32,
-        p3: i32,
-        p4: &str,
-    ) -> Result<Address> {
-        let c_str = CString::new(p4)?;
-        // SQLite frees P4_DYNAMIC strings with sqlite3_free, so the copy must be
-        // allocated with sqlite3_malloc (a Rust-owned CString would be freed
-        // twice, by Rust and by SQLite).
-        let bytes = c_str.as_bytes_with_nul();
-        let addr = unsafe {
-            let ptr = ffi::sqlite3_malloc(bytes.len() as i32);
-            if ptr.is_null() {
-                return Err(Error::AllocationFailed);
-            }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
-            ffi::sqlite3VdbeAddOp4(
-                self.raw,
-                op as i32,
-                p1,
-                p2,
-                p3,
-                ptr as *const i8,
-                ffi::P4_DYNAMIC, // SQLite takes ownership and frees
-            )
-        };
-        Ok(Address(addr))
-    }
-
-    /// Set the P5 flags on the last added instruction
-    pub fn change_p5(&mut self, p5: u16) {
-        unsafe {
-            ffi::sqlite3VdbeChangeP5(self.raw, p5);
-        }
-    }
-
     /// Get the address of the next instruction to be added
     pub fn current_addr(&self) -> Address {
         let addr = unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) };
@@ -1040,15 +951,6 @@ impl ProgramBuilder {
 
         Ok(program)
     }
-
-    /// Get the raw Vdbe pointer (for advanced use)
-    ///
-    /// # Safety
-    ///
-    /// The returned pointer is valid as long as the builder is alive.
-    pub unsafe fn raw_ptr(&self) -> *mut ffi::Vdbe {
-        self.raw
-    }
 }
 
 impl Drop for ProgramBuilder {
@@ -1171,11 +1073,15 @@ impl Program {
         unsafe { ffi::sqlite3_column_count(self.raw as *mut ffi::sqlite3_stmt) }
     }
 
-    /// Get the type of column at index
-    ///
-    /// Returns one of: SQLITE_INTEGER, SQLITE_FLOAT, SQLITE_TEXT, SQLITE_BLOB, SQLITE_NULL
-    pub fn column_type(&self, idx: i32) -> i32 {
-        unsafe { ffi::sqlite3_column_type(self.raw as *mut ffi::sqlite3_stmt, idx) }
+    /// The storage class of column `idx` in the current row.
+    pub fn column_type(&self, idx: i32) -> ValueType {
+        match unsafe { ffi::sqlite3_column_type(self.raw as *mut ffi::sqlite3_stmt, idx) } {
+            ffi::SQLITE_INTEGER => ValueType::Integer,
+            ffi::SQLITE_FLOAT => ValueType::Real,
+            ffi::SQLITE_TEXT => ValueType::Text,
+            ffi::SQLITE_BLOB => ValueType::Blob,
+            _ => ValueType::Null,
+        }
     }
 
     /// Get column value as a 32-bit integer
@@ -1218,7 +1124,7 @@ impl Program {
             if ptr.is_null() {
                 // sqlite3_column_blob returns a NULL pointer for a zero-length
                 // value too, so only the column type says whether it is NULL.
-                return if self.column_type(idx) == ffi::SQLITE_NULL {
+                return if self.column_type(idx) == ValueType::Null {
                     None
                 } else {
                     Some(&[])
@@ -1233,20 +1139,18 @@ impl Program {
     ///
     /// Automatically determines the type and returns the appropriate variant.
     pub fn column_value(&self, idx: i32) -> Value {
-        let col_type = self.column_type(idx);
-        match col_type {
-            ffi::SQLITE_INTEGER => Value::Integer(self.column_int64(idx)),
-            ffi::SQLITE_FLOAT => Value::Real(self.column_double(idx)),
-            ffi::SQLITE_TEXT => self
+        match self.column_type(idx) {
+            ValueType::Integer => Value::Integer(self.column_int64(idx)),
+            ValueType::Real => Value::Real(self.column_double(idx)),
+            ValueType::Text => self
                 .column_text(idx)
                 .map(|s| Value::Text(s.to_string()))
                 .unwrap_or(Value::Null),
-            ffi::SQLITE_BLOB => self
+            ValueType::Blob => self
                 .column_blob(idx)
                 .map(|b| Value::Blob(b.to_vec()))
                 .unwrap_or(Value::Null),
-            ffi::SQLITE_NULL => Value::Null,
-            _ => Value::Null,
+            ValueType::Null => Value::Null,
         }
     }
 
@@ -1302,85 +1206,6 @@ impl Program {
         unsafe {
             ffi::sqlite3_clear_bindings(self.raw as *mut ffi::sqlite3_stmt);
         }
-    }
-
-    /// Get the current VDBE state
-    ///
-    /// Returns one of: VDBE_INIT_STATE, VDBE_READY_STATE, VDBE_RUN_STATE, VDBE_HALT_STATE
-    pub fn state(&self) -> i32 {
-        unsafe { ffi::sqlite3_vdbe_state(self.raw) }
-    }
-
-    /// Get the number of registers in the program
-    pub fn register_count(&self) -> i32 {
-        unsafe { ffi::sqlite3_vdbe_mem_count(self.raw) }
-    }
-
-    /// Set a register value to an integer
-    ///
-    /// Note: This is for advanced use and should be called carefully.
-    pub fn set_register_int(&mut self, reg: i32, value: i64) -> Result<()> {
-        let rc = unsafe { ffi::sqlite3_vdbe_set_int(self.raw, reg, value) };
-        if rc == ffi::SQLITE_OK {
-            Ok(())
-        } else {
-            Err(Error::RegisterOutOfBounds {
-                index: reg,
-                max: self.register_count(),
-            })
-        }
-    }
-
-    /// Get an integer value from a register
-    ///
-    /// Note: This is for advanced use.
-    pub fn get_register_int(&self, reg: i32) -> i64 {
-        unsafe { ffi::sqlite3_vdbe_get_int(self.raw, reg) }
-    }
-
-    /// Set a register value to a double
-    pub fn set_register_double(&mut self, reg: i32, value: f64) -> Result<()> {
-        let rc = unsafe { ffi::sqlite3_vdbe_set_double(self.raw, reg, value) };
-        if rc == ffi::SQLITE_OK {
-            Ok(())
-        } else {
-            Err(Error::RegisterOutOfBounds {
-                index: reg,
-                max: self.register_count(),
-            })
-        }
-    }
-
-    /// Get a double value from a register
-    pub fn get_register_double(&self, reg: i32) -> f64 {
-        unsafe { ffi::sqlite3_vdbe_get_double(self.raw, reg) }
-    }
-
-    /// Set a register to NULL
-    pub fn set_register_null(&mut self, reg: i32) -> Result<()> {
-        let rc = unsafe { ffi::sqlite3_vdbe_set_null(self.raw, reg) };
-        if rc == ffi::SQLITE_OK {
-            Ok(())
-        } else {
-            Err(Error::RegisterOutOfBounds {
-                index: reg,
-                max: self.register_count(),
-            })
-        }
-    }
-
-    /// Check if a register value is NULL
-    pub fn is_register_null(&self, reg: i32) -> bool {
-        unsafe { ffi::sqlite3_vdbe_is_null(self.raw, reg) != 0 }
-    }
-
-    /// Get the raw Vdbe pointer (for advanced use)
-    ///
-    /// # Safety
-    ///
-    /// The returned pointer is valid as long as the Program is alive.
-    pub unsafe fn raw_ptr(&self) -> *mut ffi::Vdbe {
-        self.raw
     }
 
     /// Get the program's instructions, indexed by address

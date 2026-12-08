@@ -16,7 +16,33 @@ pub enum Value {
     Blob(Vec<u8>),
 }
 
+/// A value's storage class: which variant of [`Value`] it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ValueType {
+    /// NULL
+    Null,
+    /// A 64-bit signed integer
+    Integer,
+    /// A 64-bit float
+    Real,
+    /// UTF-8 text
+    Text,
+    /// A blob
+    Blob,
+}
+
 impl Value {
+    /// This value's storage class.
+    pub fn value_type(&self) -> ValueType {
+        match self {
+            Value::Null => ValueType::Null,
+            Value::Integer(_) => ValueType::Integer,
+            Value::Real(_) => ValueType::Real,
+            Value::Text(_) => ValueType::Text,
+            Value::Blob(_) => ValueType::Blob,
+        }
+    }
+
     /// Check if the value is NULL
     #[inline]
     pub fn is_null(&self) -> bool {

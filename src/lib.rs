@@ -103,17 +103,11 @@
 
 pub mod connection;
 pub mod error;
-pub mod ffi;
+mod ffi;
 pub mod insn;
 pub mod key_info;
 pub mod program;
 pub mod value;
-
-// Legacy module - kept for backwards compatibility
-#[doc(hidden)]
-pub mod opcode {
-    pub use crate::insn::RawOpcode as Opcode;
-}
 
 // Re-export main types at crate root
 pub use connection::Connection;
@@ -123,12 +117,21 @@ pub use key_info::{Collation, KeyField, KeyInfo};
 pub use program::{Address, InsnRecord, Program, ProgramBuilder, StepResult};
 pub use value::Value;
 
-// Legacy re-export for backwards compatibility
-#[doc(hidden)]
-pub use insn::RawOpcode as Opcode;
+pub use connection::OpenFlags;
+pub use value::ValueType;
 
-// Re-export FFI constants that users might need
-pub use ffi::{
-    SQLITE_BLOB, SQLITE_DONE, SQLITE_ERROR, SQLITE_FLOAT, SQLITE_INTEGER, SQLITE_NULL, SQLITE_OK,
-    SQLITE_ROW, SQLITE_TEXT,
-};
+/// SQLite's primary result codes, as returned by [`Error::sqlite_code`].
+///
+/// [`Error::sqlite_code`]: crate::Error::sqlite_code
+pub mod codes {
+    pub use crate::ffi::{
+        SQLITE_ABORT, SQLITE_AUTH, SQLITE_BUSY, SQLITE_CANTOPEN, SQLITE_CONSTRAINT, SQLITE_CORRUPT,
+        SQLITE_EMPTY, SQLITE_ERROR, SQLITE_FORMAT, SQLITE_FULL, SQLITE_INTERNAL, SQLITE_INTERRUPT,
+        SQLITE_IOERR, SQLITE_LOCKED, SQLITE_MISMATCH, SQLITE_MISUSE, SQLITE_NOLFS, SQLITE_NOMEM,
+        SQLITE_NOTADB, SQLITE_NOTFOUND, SQLITE_OK, SQLITE_PERM, SQLITE_PROTOCOL, SQLITE_RANGE,
+        SQLITE_READONLY, SQLITE_SCHEMA, SQLITE_TOOBIG,
+    };
+}
+
+#[cfg(test)]
+mod constants_tests;

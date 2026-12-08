@@ -64,10 +64,7 @@ impl Connection {
     /// ```
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path_str = path.as_ref().to_str().ok_or(Error::InvalidPath)?;
-        Self::open_with_flags(
-            path_str,
-            ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE,
-        )
+        Self::open_with_flags(path_str, OpenFlags::READ_WRITE | OpenFlags::CREATE)
     }
 
     /// Open an in-memory database
@@ -89,11 +86,14 @@ impl Connection {
 
     /// Open a database with specific flags
     ///
-    /// # Arguments
+    /// ```no_run
+    /// use sqlite_vdbe::{Connection, OpenFlags};
     ///
-    /// * `path` - Path to the database file
-    /// * `flags` - Combination of `SQLITE_OPEN_*` flags
-    pub fn open_with_flags(path: &str, flags: i32) -> Result<Self> {
+    /// let conn = Connection::open_with_flags("app.db", OpenFlags::READ_ONLY)?;
+    /// # Ok::<(), sqlite_vdbe::Error>(())
+    /// ```
+    pub fn open_with_flags(path: &str, flags: OpenFlags) -> Result<Self> {
+        let flags = flags.0;
         // Ensure SQLite is initialized (thread-safe, called once)
         ensure_sqlite_initialized();
 
@@ -219,7 +219,8 @@ impl Connection {
     ///
     /// The returned pointer is valid as long as the `Connection` is alive.
     /// Do not call `sqlite3_close` on this pointer.
-    pub unsafe fn raw_ptr(&self) -> *mut ffi::sqlite3 {
+    #[cfg(test)]
+    pub(crate) unsafe fn raw_ptr(&self) -> *mut ffi::sqlite3 {
         self.raw
     }
 }
@@ -248,10 +249,39 @@ mod tests {
     #[test]
     fn test_open_invalid_path() {
         // Try to open a non-existent directory
-        let result = Connection::open_with_flags(
-            "/nonexistent/path/to/db.sqlite",
-            ffi::SQLITE_OPEN_READONLY,
-        );
+        let result =
+            Connection::open_with_flags("/nonexistent/path/to/db.sqlite", OpenFlags::READ_ONLY);
         assert!(result.is_err());
+    }
+}
+
+/// How [`Connection::open_with_flags`] opens a database (SQLite's
+/// `SQLITE_OPEN_*` flags). Combine them with `|`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OpenFlags(i32);
+
+impl OpenFlags {
+    /// Open read-only.
+    pub const READ_ONLY: OpenFlags = OpenFlags(ffi::SQLITE_OPEN_READONLY);
+    /// Open for reading and writing.
+    pub const READ_WRITE: OpenFlags = OpenFlags(ffi::SQLITE_OPEN_READWRITE);
+    /// Create the database if it does not exist (with `READ_WRITE`).
+    pub const CREATE: OpenFlags = OpenFlags(ffi::SQLITE_OPEN_CREATE);
+    /// Interpret the path as a URI (`file:...`).
+    pub const URI: OpenFlags = OpenFlags(ffi::SQLITE_OPEN_URI);
+    /// Open an in-memory database (the path names it, for shared cache).
+    pub const MEMORY: OpenFlags = OpenFlags(ffi::SQLITE_OPEN_MEMORY);
+
+    /// The raw `SQLITE_OPEN_*` bits.
+    pub const fn bits(self) -> i32 {
+        self.0
+    }
+}
+
+impl std::ops::BitOr for OpenFlags {
+    type Output = OpenFlags;
+
+    fn bitor(self, rhs: OpenFlags) -> OpenFlags {
+        OpenFlags(self.0 | rhs.0)
     }
 }

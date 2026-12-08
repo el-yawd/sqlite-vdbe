@@ -1,6 +1,6 @@
 //! The listing (`Display` and `instructions()`) shows the program as SQLite runs it.
 
-use sqlite_vdbe::{Connection, Insn};
+use sqlite_vdbe::{Affinity, CmpFlags, Connection, Insn};
 
 #[test]
 fn listing_shows_resolved_labels_and_p5() {
@@ -9,8 +9,12 @@ fn listing_shows_resolved_labels_and_p5() {
     let end = b.make_label();
     let r = b.alloc_register();
     b.add(Insn::Integer { value: 1, dest: r });
-    b.add(Insn::Goto { target: end });
-    b.change_p5(0x40);
+    b.add(Insn::Eq {
+        lhs: r,
+        rhs: r,
+        target: end,
+        flags: CmpFlags::new().with_affinity(Affinity::Blob),
+    });
     b.add(Insn::Integer { value: 2, dest: r });
     b.resolve_label(end);
     b.add(Insn::Halt);
@@ -29,7 +33,7 @@ fn listing_shows_resolved_labels_and_p5() {
         [
             ("0", "Init"),
             ("1", "Integer"),
-            ("2", "Goto"),
+            ("2", "Eq"),
             ("3", "Integer"),
             ("4", "Halt"),
             ("5", "Null"),
@@ -38,9 +42,9 @@ fn listing_shows_resolved_labels_and_p5() {
         "{listing}"
     );
     // addr opcode p1 p2 p3 p5: the label resolves to address 4 (the Halt), and
-    // the p5 set by change_p5 after the add shows up.
+    // the comparison's flags show up in P5 (BLOB affinity, 0x41).
     assert_eq!(rows[2][3], "4", "{listing}");
-    assert_eq!(rows[2][5], "64", "{listing}");
+    assert_eq!(rows[2][5], "65", "{listing}");
 }
 
 #[test]

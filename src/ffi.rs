@@ -2,6 +2,7 @@
 //!
 //! This module contains raw C function declarations and type definitions.
 
+// Bindings for the C surface the crate may use; not all are called.
 #![allow(non_camel_case_types)]
 #![allow(non_snake_case)]
 #![allow(dead_code)]
