@@ -28,7 +28,7 @@ use std::marker::PhantomData;
 
 use crate::error::{Error, Result};
 use crate::ffi;
-use crate::insn::{Insn, InsnP4};
+use crate::insn::{Insn, InsnP4, RawOpcode};
 use crate::value::Value;
 
 // Re-export for backwards compatibility
@@ -138,6 +138,9 @@ pub struct ProgramBuilder {
     instructions: Vec<InsnRecord>,
     /// The address each entry of `instructions` was added at.
     record_addrs: Vec<i32>,
+    /// The first P4 string `add_with_comment` couldn't pass to SQLite (it
+    /// has a NUL byte, or allocation failed). `finish` returns it.
+    deferred_error: Option<Error>,
     // Mark as !Send and !Sync
     _marker: PhantomData<*const ()>,
 }
@@ -159,6 +162,7 @@ impl ProgramBuilder {
             next_cursor: 0,
             instructions: Vec::new(),
             record_addrs: Vec::new(),
+            deferred_error: None,
             _marker: PhantomData,
         })
     }
@@ -250,10 +254,25 @@ impl ProgramBuilder {
     ///
     /// # Ok::<(), sqlite_vdbe::Error>(())
     /// ```
+    ///
+    /// A P4 string must not contain a NUL byte, since SQLite reads it as a C
+    /// string. The exception is `String8`, which is emitted as `String` (the
+    /// byte length in P1) when its value has one, so it loads exactly. For
+    /// any other instruction, the string is left out and [`finish`] returns
+    /// [`Error::NulError`].
+    ///
+    /// [`finish`]: ProgramBuilder::finish
     pub fn add_with_comment(&mut self, insn: Insn, comment: &str) -> Address {
-        let opcode = insn.raw_opcode() as i32;
-        let (p1, p2, p3, p5) = insn.operands();
-        let name = insn.name().to_string();
+        let mut opcode = insn.raw_opcode() as i32;
+        let (mut p1, p2, p3, p5) = insn.operands();
+        let mut name = insn.name().to_string();
+        if let Insn::String8 { value, .. } = &insn {
+            if value.contains('\0') {
+                opcode = RawOpcode::String as i32;
+                p1 = value.len() as i32;
+                name = "String".to_string();
+            }
+        }
 
         // Get P4 string representation for display
         let p4_str = match insn.p4() {
@@ -282,34 +301,31 @@ impl ProgramBuilder {
                     ffi::sqlite3VdbeAddOp4Int(self.raw, opcode, p1, p2, p3, i)
                 },
                 InsnP4::String(ref s) => {
-                    if let Ok(c_str) = CString::new(s.as_str()) {
-                        let bytes = c_str.as_bytes_with_nul();
-                        unsafe {
-                            // Allocate with sqlite3_malloc so SQLite can free it
-                            let ptr = ffi::sqlite3_malloc(bytes.len() as i32);
-                            if !ptr.is_null() {
-                                std::ptr::copy_nonoverlapping(
-                                    bytes.as_ptr(),
-                                    ptr as *mut u8,
-                                    bytes.len(),
-                                );
-                                ffi::sqlite3VdbeAddOp4(
-                                    self.raw,
-                                    opcode,
-                                    p1,
-                                    p2,
-                                    p3,
-                                    ptr as *const i8,
-                                    ffi::P4_DYNAMIC,
-                                )
-                            } else {
-                                // Allocation failed, fall back to op3
-                                ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3)
-                            }
-                        }
+                    let p4 = if opcode == RawOpcode::String as i32 {
+                        // Its length is in P1, so the bytes may include NUL.
+                        Ok(s.as_bytes())
                     } else {
-                        // Fallback to op3 if string conversion fails
-                        unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
+                        CString::new(s.as_str())
+                            .map(|_| s.as_bytes())
+                            .map_err(Error::NulError)
+                    };
+                    match p4.and_then(sqlite_string) {
+                        Ok(ptr) => unsafe {
+                            ffi::sqlite3VdbeAddOp4(
+                                self.raw,
+                                opcode,
+                                p1,
+                                p2,
+                                p3,
+                                ptr,
+                                ffi::P4_DYNAMIC, // SQLite takes ownership and frees
+                            )
+                        },
+                        Err(e) => {
+                            // Keep the addresses right; `finish` reports the error.
+                            self.deferred_error.get_or_insert(e);
+                            unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
+                        }
                     }
                 }
             };
@@ -473,7 +489,18 @@ impl ProgramBuilder {
     /// # Returns
     ///
     /// An executable `Program` that can be stepped through.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NulError`] if an instruction other than `String8` had a P4
+    /// string with a NUL byte, or [`Error::AllocationFailed`] if a P4 string
+    /// couldn't be copied (see [`add_with_comment`]).
+    ///
+    /// [`add_with_comment`]: ProgramBuilder::add_with_comment
     pub fn finish(mut self, num_columns: u16) -> Result<Program> {
+        if let Some(e) = self.deferred_error.take() {
+            return Err(e);
+        }
         unsafe {
             // Set the number of result columns
             ffi::sqlite3VdbeSetNumCols(self.raw, num_columns as i32);
@@ -937,4 +964,18 @@ fn opcode_name(opcode: i32) -> String {
     unsafe { std::ffi::CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned()
+}
+
+/// Copy `bytes` into `sqlite3_malloc` memory with a 0 byte after them, for a
+/// `P4_DYNAMIC` string (SQLite frees it with `sqlite3_free`).
+fn sqlite_string(bytes: &[u8]) -> Result<*const std::ffi::c_char> {
+    unsafe {
+        let ptr = ffi::sqlite3_malloc((bytes.len() + 1) as i32) as *mut u8;
+        if ptr.is_null() {
+            return Err(Error::AllocationFailed);
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        *ptr.add(bytes.len()) = 0;
+        Ok(ptr as *const std::ffi::c_char)
+    }
 }
