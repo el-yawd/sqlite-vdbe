@@ -4230,14 +4230,26 @@ fn test_agg_inverse_vs_aggstep() {
 // ============================================================================
 
 #[test]
-fn test_variable_instruction_exists() {
-    // Variable opcode transfers bound parameter values to registers
-    // Note: Using Variable without properly bound parameters requires
-    // additional setup via sqlite3_bind_* functions
-    // This test verifies the instruction variant exists
+fn test_variable() {
+    let mut conn = Connection::open_in_memory().expect("Failed to open connection");
+    let mut builder = conn.new_program().expect("Failed to create program");
+    let r1 = builder.alloc_register();
+    let r2 = builder.alloc_register();
+    builder.add(Insn::Variable { param: 2, dest: r1 });
+    builder.add(Insn::Variable { param: 1, dest: r2 });
+    builder.add(Insn::ResultRow {
+        start: r1,
+        count: 2,
+    });
+    builder.add(Insn::Halt);
+    let mut program = builder.finish(2).expect("Failed to finish program");
 
-    let _ = Insn::Variable { param: 1, dest: 0 };
-    assert_eq!(Insn::Variable { param: 1, dest: 0 }.name(), "Variable");
+    program.bind(1, &Value::Integer(7)).unwrap();
+    program.bind(2, &Value::Text("x".into())).unwrap();
+    assert!(program.bind(3, &Value::Null).is_err());
+    assert_eq!(program.step().unwrap(), StepResult::Row);
+    assert_eq!(program.column_text(0), Some("x"));
+    assert_eq!(program.column_int64(1), 7);
 }
 
 // ============================================================================

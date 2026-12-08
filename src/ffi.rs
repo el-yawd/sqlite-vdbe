@@ -284,7 +284,7 @@ unsafe extern "C" {
     pub fn sqlite3_vdbe_create(db: *mut sqlite3) -> *mut Vdbe;
 
     /// Prepare a VDBE program for execution (also releases the build-time Parse context)
-    pub fn sqlite3_vdbe_make_ready(p: *mut Vdbe, nMem: c_int, nCursor: c_int);
+    pub fn sqlite3_vdbe_make_ready(p: *mut Vdbe, nMem: c_int, nCursor: c_int, nVar: c_int);
 
     /// Free the build-time Parse context of a program that is not finished
     pub fn sqlite3_vdbe_release_parse(p: *mut Vdbe);
