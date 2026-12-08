@@ -4706,13 +4706,12 @@ fn test_row_data() {
 }
 
 // ============================================================================
-// Blob Tests (using Insn::Blob via Raw)
+// Blob Tests (Insn::Blob itself: tests/ephyra_strings.rs)
 // ============================================================================
 
 #[test]
 fn test_blob_via_makerecord() {
     // Test that we can create blob-like data using MakeRecord
-    // The Blob opcode requires P4 blob data which isn't supported via P4 enum yet
     let mut conn = Connection::open_in_memory().expect("Failed to open connection");
     let mut builder = conn.new_program().expect("Failed to create program");
 
