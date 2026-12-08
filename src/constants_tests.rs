@@ -5,7 +5,7 @@
 
 use std::ffi::{CStr, CString};
 
-use sqlite_vdbe::ffi;
+use crate::ffi;
 
 fn sqlite_constant(name: &str) -> i32 {
     let c = CString::new(name).unwrap();
@@ -17,7 +17,7 @@ fn sqlite_constant(name: &str) -> i32 {
 
 /// `(name, value)` of every `RawOpcode` variant, read from the source.
 fn raw_opcodes() -> Vec<(String, i32)> {
-    let src = include_str!("../src/insn.rs");
+    let src = include_str!("insn.rs");
     let start = src.find("pub enum RawOpcode {").unwrap();
     let body = &src[start..start + src[start..].find("\n}").unwrap()];
     body.lines()
@@ -51,7 +51,7 @@ fn raw_opcode_enum_agrees_with_its_source() {
     // The parsed values are the compiled ones (spot check through the enum).
     let ops = raw_opcodes();
     let find = |n: &str| ops.iter().find(|(name, _)| name == n).unwrap().1;
-    use sqlite_vdbe::RawOpcode;
+    use crate::RawOpcode;
     assert_eq!(RawOpcode::Int64 as i32, find("Int64"));
     assert_eq!(RawOpcode::Real as i32, find("Real"));
     assert_eq!(RawOpcode::Halt as i32, find("Halt"));
@@ -83,4 +83,11 @@ fn p4_types_match_sqlite() {
     for (name, value) in mirrored {
         assert_eq!(value, sqlite_constant(name), "ffi::{name}");
     }
+}
+
+#[test]
+fn c_helpers_run_a_program() {
+    // vdbe_rust.c's self-test builds and runs a program computing 42.
+    let conn = crate::Connection::open_in_memory().unwrap();
+    assert_eq!(unsafe { ffi::sqlite3_vdbe_test_simple(conn.raw_ptr()) }, 42);
 }

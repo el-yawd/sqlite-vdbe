@@ -7,6 +7,7 @@ use crate::ffi;
 
 /// Error type for VDBE operations
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// SQLite returned an error code
     Sqlite { code: i32, message: Option<String> },
@@ -16,17 +17,6 @@ pub enum Error {
     NulError(NulError),
     /// Memory allocation failed
     AllocationFailed,
-    /// Program is in wrong state for operation
-    InvalidState {
-        expected: &'static str,
-        actual: &'static str,
-    },
-    /// Register index out of bounds
-    RegisterOutOfBounds { index: i32, max: i32 },
-    /// Cursor index out of bounds
-    CursorOutOfBounds { index: i32, max: i32 },
-    /// Invalid opcode
-    InvalidOpcode(u8),
     /// A function instruction (`Function`, `AggStep`, ...) names no SQL
     /// function SQLite can call that way. Returned by
     /// `ProgramBuilder::finish`.
@@ -113,16 +103,6 @@ impl fmt::Display for Error {
             Error::InvalidPath => write!(f, "Invalid path: non-UTF8 or contains null byte"),
             Error::NulError(e) => write!(f, "String contains null byte: {}", e),
             Error::AllocationFailed => write!(f, "Memory allocation failed"),
-            Error::InvalidState { expected, actual } => {
-                write!(f, "Invalid state: expected {}, got {}", expected, actual)
-            }
-            Error::RegisterOutOfBounds { index, max } => {
-                write!(f, "Register {} out of bounds (max: {})", index, max)
-            }
-            Error::CursorOutOfBounds { index, max } => {
-                write!(f, "Cursor {} out of bounds (max: {})", index, max)
-            }
-            Error::InvalidOpcode(op) => write!(f, "Invalid opcode: {}", op),
             Error::Function {
                 name,
                 num_args,

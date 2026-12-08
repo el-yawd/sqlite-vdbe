@@ -36,10 +36,11 @@ use crate::key_info::{Collation, KeyInfo};
 ///
 /// These are the numeric values that map to SQLite's internal opcodes.
 /// They must match the SQLite version being linked against (3.55.0).
-/// `tests/constants_test.rs` checks every value against the bundled SQLite.
+/// A test (`src/constants_tests.rs`) checks every value against the bundled SQLite.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(non_camel_case_types)]
+#[non_exhaustive]
 pub enum RawOpcode {
     Savepoint = 0,
     AutoCommit = 1,
@@ -251,6 +252,7 @@ pub enum P4 {
 /// A type affinity (`SQLITE_AFF_*`), as used by comparisons and `Cast`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum Affinity {
     /// `SQLITE_AFF_NONE`: no affinity.
     None = 0x40,
@@ -362,6 +364,7 @@ impl CmpFlags {
 /// Each variant represents a specific VDBE opcode with its operands
 /// named according to their semantic meaning.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Insn {
     // =========================================================================
     // Constants - Load values into registers

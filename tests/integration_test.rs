@@ -6,7 +6,7 @@
 //! - Error handling
 //! - Fuzzing with random programs
 
-use sqlite_vdbe::{CmpFlags, Connection, Insn, KeyInfo, StepResult, Value, ffi};
+use sqlite_vdbe::{CmpFlags, Connection, Insn, KeyInfo, StepResult, Value, ValueType};
 
 // ============================================================================
 // Basic Instruction Tests
@@ -37,13 +37,6 @@ fn test_simple_integer_program() {
 
     let result = program.step().expect("Failed to step");
     assert_eq!(result, StepResult::Done);
-}
-
-#[test]
-fn test_c_simple_vdbe() {
-    let conn = Connection::open_in_memory().expect("Failed to open connection");
-    let result = unsafe { ffi::sqlite3_vdbe_test_simple(conn.raw_ptr()) };
-    assert_eq!(result, 42);
 }
 
 #[test]
@@ -3428,7 +3421,7 @@ fn test_soft_null() {
 
     let mut program = builder.finish(1).expect("Failed to finish program");
     assert_eq!(program.step().unwrap(), StepResult::Row);
-    assert_eq!(program.column_type(0), ffi::SQLITE_NULL);
+    assert_eq!(program.column_type(0), ValueType::Null);
 }
 
 #[test]
@@ -4302,7 +4295,7 @@ fn test_blob_via_makerecord() {
     let mut program = builder.finish(1).expect("Failed to finish program");
     assert_eq!(program.step().unwrap(), StepResult::Row);
     // MakeRecord produces a blob
-    assert_eq!(program.column_type(0), ffi::SQLITE_BLOB);
+    assert_eq!(program.column_type(0), ValueType::Blob);
 }
 
 // ============================================================================
