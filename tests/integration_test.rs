@@ -3492,12 +3492,12 @@ fn test_begin_subrtn() {
     });
     let halt_addr = builder.add(Insn::Goto { target: 0 }); // Jump to halt
 
-    // Subroutine starts here
-    builder.jump_here(gosub_addr);
+    // Subroutine: BeginSubrtn, then the body. Gosub enters at the body, after
+    // BeginSubrtn (which would clear the return address), as SQLite does.
     builder.add(Insn::BeginSubrtn {
         return_reg: r_return,
-        target: 0,
     });
+    builder.jump_here(gosub_addr);
     builder.add(Insn::Integer {
         value: 42,
         dest: r_result,
