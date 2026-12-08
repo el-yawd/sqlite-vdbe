@@ -6,7 +6,7 @@
 //! - Error handling
 //! - Fuzzing with random programs
 
-use sqlite_vdbe::{CmpFlags, Connection, Insn, StepResult, Value, ffi};
+use sqlite_vdbe::{CmpFlags, Connection, Insn, KeyInfo, StepResult, Value, ffi};
 
 // ============================================================================
 // Basic Instruction Tests
@@ -4440,7 +4440,7 @@ fn test_open_autoindex() {
     // Open auto-created index
     builder.add(Insn::OpenAutoindex {
         cursor,
-        num_columns: 2,
+        key_info: KeyInfo::new(2),
     });
     builder.add(Insn::Sequence { cursor, dest: r1 });
     builder.add(Insn::ResultRow {

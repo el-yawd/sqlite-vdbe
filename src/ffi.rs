@@ -286,6 +286,22 @@ unsafe extern "C" {
     /// Prepare a VDBE program for execution (also releases the build-time Parse context)
     pub fn sqlite3_vdbe_make_ready(p: *mut Vdbe, nMem: c_int, nCursor: c_int, nVar: c_int);
 
+    /// A static Index with no columns, for the P4 of IdxDelete
+    pub fn sqlite3_vdbe_empty_index() -> *const c_char;
+
+    /// Add an op whose P4 is a new KeyInfo; -1 if a collation is unknown
+    pub fn sqlite3_vdbe_add_op4_keyinfo(
+        p: *mut Vdbe,
+        op: c_int,
+        p1: c_int,
+        p2: c_int,
+        p3: c_int,
+        nKey: c_int,
+        nExtra: c_int,
+        aSortFlags: *const u8,
+        azColl: *const *const c_char,
+    ) -> c_int;
+
     /// Free the build-time Parse context of a program that is not finished
     pub fn sqlite3_vdbe_release_parse(p: *mut Vdbe);
 

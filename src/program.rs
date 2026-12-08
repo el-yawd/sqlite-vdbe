@@ -29,6 +29,7 @@ use std::marker::PhantomData;
 use crate::error::{Error, Result};
 use crate::ffi;
 use crate::insn::{Insn, InsnP4, RawOpcode};
+use crate::key_info::{Collation, KeyInfo};
 use crate::value::Value;
 
 // Re-export for backwards compatibility
@@ -299,7 +300,22 @@ impl ProgramBuilder {
                 let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
                 format!("x'{hex}'")
             }
-            None => String::new(),
+            // As SQLite's EXPLAIN shows it: k(N,[-]COLL,...), BINARY blank.
+            Some(InsnP4::KeyInfo(ref k)) => {
+                let mut out = format!("k({}", k.fields.len());
+                for f in &k.fields {
+                    out.push(',');
+                    if f.desc {
+                        out.push('-');
+                    }
+                    if f.collation != Collation::Binary {
+                        out.push_str(f.collation.name());
+                    }
+                }
+                out.push(')');
+                out
+            }
+            Some(InsnP4::EmptyIndex) | None => String::new(),
         };
 
         // Record instruction for display, with the address it is about to get
@@ -334,6 +350,22 @@ impl ProgramBuilder {
                 }
                 // Its length is in P1, so the bytes may include NUL.
                 InsnP4::Bytes(ref b) => self.add_op4_bytes(opcode, p1, p2, p3, Ok(b)),
+                InsnP4::KeyInfo(ref k) => self.add_op4_key_info(opcode, p1, p2, p3, k),
+                // IdxDelete reads the Index only when the key is missing, to
+                // look for it once more before reporting SQLITE_CORRUPT_INDEX.
+                // An Index with no columns skips the search (it is static and
+                // never freed).
+                InsnP4::EmptyIndex => unsafe {
+                    ffi::sqlite3VdbeAddOp4(
+                        self.raw,
+                        opcode,
+                        p1,
+                        p2,
+                        p3,
+                        ffi::sqlite3_vdbe_empty_index(),
+                        ffi::P4_INDEX,
+                    )
+                },
             };
             if p5 != 0 {
                 unsafe { ffi::sqlite3VdbeChangeP5(self.raw, p5) };
@@ -376,6 +408,36 @@ impl ProgramBuilder {
                 unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
             }
         }
+    }
+
+    /// Add an op whose P4 is a new SQLite KeyInfo built from `k`. If SQLite
+    /// can't build it, add the op without P4 to keep the addresses right;
+    /// `finish` reports the error.
+    fn add_op4_key_info(&mut self, opcode: i32, p1: i32, p2: i32, p3: i32, k: &KeyInfo) -> i32 {
+        let flags: Vec<u8> = k.fields.iter().map(|f| f.desc as u8).collect();
+        let names: Vec<*const std::ffi::c_char> = k
+            .fields
+            .iter()
+            .map(|f| collation_name(f.collation).as_ptr())
+            .collect();
+        let addr = unsafe {
+            ffi::sqlite3_vdbe_add_op4_keyinfo(
+                self.raw,
+                opcode,
+                p1,
+                p2,
+                p3,
+                k.fields.len() as i32,
+                k.extra as i32,
+                flags.as_ptr(),
+                names.as_ptr(),
+            )
+        };
+        if addr >= 0 {
+            return addr;
+        }
+        self.deferred_error.get_or_insert(Error::AllocationFailed);
+        unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
     }
 
     /// Add an opcode with no operands
@@ -1047,6 +1109,15 @@ fn opcode_name(opcode: i32) -> String {
     unsafe { std::ffi::CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned()
+}
+
+/// The collating sequence's name as a C string.
+fn collation_name(c: Collation) -> &'static std::ffi::CStr {
+    match c {
+        Collation::Binary => c"BINARY",
+        Collation::NoCase => c"NOCASE",
+        Collation::RTrim => c"RTRIM",
+    }
 }
 
 /// Copy `bytes` into `sqlite3_malloc` memory with a 0 byte after them, for a

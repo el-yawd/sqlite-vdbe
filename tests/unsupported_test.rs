@@ -2,7 +2,7 @@
 //! rejected by `finish` (running them would dereference a NULL pointer), and
 //! so are malformed instructions SQLite would read out of bounds.
 
-use sqlite_vdbe::{Affinity, Connection, Error, Insn};
+use sqlite_vdbe::{Affinity, Connection, Error, Insn, KeyInfo};
 
 fn finish_with(insn: Insn) -> Result<(), Error> {
     let mut conn = Connection::open_in_memory().unwrap();
@@ -69,7 +69,7 @@ fn supported_instructions_are_not_rejected() {
     assert!(
         finish_with(Insn::OpenAutoindex {
             cursor: 0,
-            num_columns: 1
+            key_info: KeyInfo::new(1),
         })
         .is_ok()
     );

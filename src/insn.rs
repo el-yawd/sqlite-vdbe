@@ -30,6 +30,8 @@
 //! # Ok::<(), sqlite_vdbe::Error>(())
 //! ```
 
+use crate::key_info::KeyInfo;
+
 /// Raw opcode values from SQLite's opcodes.h
 ///
 /// These are the numeric values that map to SQLite's internal opcodes.
@@ -1123,6 +1125,19 @@ pub enum Insn {
         num_columns: i32,
     },
 
+    /// Open cursor `cursor` on a new, empty transient index, ordered by
+    /// `key_info`. It is deleted when the cursor is closed. Add entries with
+    /// `IdxInsert`; find them with `Seek*`, `Found`, `NotFound`, `Idx*`.
+    ///
+    /// Emitted as `OpenEphemeral` with P2 = `key_info.num_columns()` and the
+    /// KeyInfo in P4.
+    OpenEphemeralIndex {
+        /// Cursor number
+        cursor: i32,
+        /// How entries are ordered
+        key_info: KeyInfo,
+    },
+
     /// Close a cursor previously opened as P1. If P1 is not currently open,
     /// this instruction is a no-op.
     Close {
@@ -1246,7 +1261,8 @@ pub enum Insn {
         target: i32,
         /// Key register
         key: i32,
-        /// Number of key columns (for multi-column keys)
+        /// Index cursor: the number of key registers, at least 1 (P4).
+        /// Table cursor: unused, 0 (the key is the integer in `key`).
         num_fields: i32,
     },
 
@@ -2034,10 +2050,9 @@ pub enum Insn {
     /// unpacked record.
     ///
     /// Cursor P1 is on an index btree. If the record identified by P3 and P4
-    /// contains any NULL value, jump immediately to P2. Otherwise, perform a
-    /// seek on cursor P1 to find an entry that matches all but the last field.
-    /// If any entries match, jump to P2. If there are no entries that match,
-    /// fall through.
+    /// contains any NULL value, jump to P2 (a key with a NULL never
+    /// conflicts). Otherwise, like `NotFound`: jump to P2 if the key is not
+    /// the prefix of any entry in P1, and fall through if it is.
     NoConflict {
         /// Cursor number
         cursor: i32,
@@ -2237,14 +2252,14 @@ pub enum Insn {
         orig_cursor: i32,
     },
 
-    /// Open a cursor P1 to a transient table that will be automatically deleted
-    /// when the cursor is closed. The cursor is on an automatically created
-    /// index.
+    /// Like [`Insn::OpenEphemeralIndex`]: open cursor `cursor` on a new,
+    /// empty transient index ordered by `key_info` (SQLite uses this opcode
+    /// for automatic indexes). P2 = `key_info.num_columns()`, P4 the KeyInfo.
     OpenAutoindex {
         /// Cursor number
         cursor: i32,
-        /// Number of columns
-        num_columns: i32,
+        /// How entries are ordered
+        key_info: KeyInfo,
     },
 
     /// Open a new cursor that points to a fake table that contains a single row
@@ -3029,6 +3044,7 @@ impl Insn {
             Insn::OpenRead { .. } => RawOpcode::OpenRead as u8,
             Insn::OpenWrite { .. } => RawOpcode::OpenWrite as u8,
             Insn::OpenEphemeral { .. } => RawOpcode::OpenEphemeral as u8,
+            Insn::OpenEphemeralIndex { .. } => RawOpcode::OpenEphemeral as u8,
             Insn::Close { .. } => RawOpcode::Close as u8,
             Insn::Rewind { .. } => RawOpcode::Rewind as u8,
             Insn::Next { .. } => RawOpcode::Next as u8,
@@ -3369,6 +3385,9 @@ impl Insn {
                 cursor,
                 num_columns,
             } => (*cursor, *num_columns, 0, 0),
+            Insn::OpenEphemeralIndex { cursor, key_info } => {
+                (*cursor, key_info.num_columns(), 0, 0)
+            }
             Insn::Close { cursor } => (*cursor, 0, 0, 0),
             Insn::Rewind { cursor, target } => (*cursor, *target, 0, 0),
             Insn::Next { cursor, target } => (*cursor, *target, 0, 0),
@@ -3378,26 +3397,26 @@ impl Insn {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::SeekGT {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::SeekLE {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::SeekLT {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::SeekRowid {
                 cursor,
                 target,
@@ -3518,14 +3537,14 @@ impl Insn {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::NotFound {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::NotExists {
                 cursor,
                 target,
@@ -3535,14 +3554,14 @@ impl Insn {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::IfNoHope {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::IfNullRow {
                 cursor,
                 target,
@@ -3554,26 +3573,26 @@ impl Insn {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::IdxGT {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::IdxLE {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::IdxLT {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
 
             // Advanced cursor
             Insn::Sequence { cursor, dest } => (*cursor, *dest, 0, 0),
@@ -3597,10 +3616,7 @@ impl Insn {
                 cursor,
                 orig_cursor,
             } => (*cursor, *orig_cursor, 0, 0),
-            Insn::OpenAutoindex {
-                cursor,
-                num_columns,
-            } => (*cursor, *num_columns, 0, 0),
+            Insn::OpenAutoindex { cursor, key_info } => (*cursor, key_info.num_columns(), 0, 0),
             Insn::OpenPseudo {
                 cursor,
                 content,
@@ -3805,6 +3821,22 @@ impl Insn {
         match self {
             Insn::String8 { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::Blob { value, .. } => Some(InsnP4::Bytes(value.clone())),
+            Insn::SeekGE { num_fields, .. }
+            | Insn::SeekGT { num_fields, .. }
+            | Insn::SeekLE { num_fields, .. }
+            | Insn::SeekLT { num_fields, .. }
+            | Insn::Found { num_fields, .. }
+            | Insn::NotFound { num_fields, .. }
+            | Insn::NoConflict { num_fields, .. }
+            | Insn::IfNoHope { num_fields, .. }
+            | Insn::IdxGE { num_fields, .. }
+            | Insn::IdxGT { num_fields, .. }
+            | Insn::IdxLE { num_fields, .. }
+            | Insn::IdxLT { num_fields, .. } => Some(InsnP4::Int(*num_fields)),
+            Insn::OpenEphemeralIndex { key_info, .. } | Insn::OpenAutoindex { key_info, .. } => {
+                Some(InsnP4::KeyInfo(key_info.clone()))
+            }
+            Insn::IdxDelete { .. } => Some(InsnP4::EmptyIndex),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
             Insn::OpenRead { num_columns, .. } | Insn::OpenWrite { num_columns, .. } => {
                 Some(InsnP4::Int((*num_columns).max(0)))
@@ -3879,6 +3911,7 @@ impl Insn {
             Insn::OpenRead { .. } => "OpenRead",
             Insn::OpenWrite { .. } => "OpenWrite",
             Insn::OpenEphemeral { .. } => "OpenEphemeral",
+            Insn::OpenEphemeralIndex { .. } => "OpenEphemeral",
             Insn::Close { .. } => "Close",
             Insn::Rewind { .. } => "Rewind",
             Insn::Next { .. } => "Next",
@@ -4119,6 +4152,10 @@ pub(crate) enum InsnP4 {
     String(String),
     /// Bytes whose length is in P1 (may include NUL)
     Bytes(Vec<u8>),
+    /// A KeyInfo (P4_KEYINFO)
+    KeyInfo(KeyInfo),
+    /// An Index with no columns (P4_INDEX), for IdxDelete
+    EmptyIndex,
 }
 
 /// Split 64 bits into (low 32, high 32), as SQLite's `LOWER32`/`UPPER32` do.

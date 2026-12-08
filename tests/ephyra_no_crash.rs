@@ -1,6 +1,6 @@
 //! Property test (ephyra): instructions that need an object SQLite builds
-//! internally (a FuncDef, a KeyInfo, an affinity string) never crash the
-//! process. Until the crate can supply that object, `finish` rejects them
+//! internally (a FuncDef, a KeyInfo, an affinity string, an Index) never
+//! crash the process. Until the crate can supply that object, `finish` rejects them
 //! with `Error::Unsupported`; once it can, they must run (or, if malformed,
 //! be rejected with `Error::InvalidInsn`).
 //!
@@ -10,7 +10,7 @@
 //! system, run with `ulimit -c 0`.
 
 use ephyra::prelude::*;
-use sqlite_vdbe::{Affinity, Connection, Insn};
+use sqlite_vdbe::{Affinity, Connection, Insn, KeyInfo};
 
 const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
 
@@ -28,6 +28,8 @@ const KINDS: &[&str] = &[
     "AggFinal",
     "AggValue",
     "AggInverse",
+    // On an empty index: the key is missing, so SQLite reads the Index in P4.
+    "IdxDelete",
 ];
 
 /// Registers 1..=8 exist; cursor 0 exists.
@@ -60,7 +62,7 @@ fn insn(c: &Case) -> Insn {
         },
         "OpenAutoindex" => Insn::OpenAutoindex {
             cursor: 0,
-            num_columns: n,
+            key_info: KeyInfo::new(n as usize),
         },
         "SorterOpen" => Insn::SorterOpen {
             cursor: 0,
@@ -113,6 +115,11 @@ fn insn(c: &Case) -> Insn {
             accum: d,
             num_args: n as u16,
         },
+        "IdxDelete" => Insn::IdxDelete {
+            cursor: 0,
+            key: a,
+            num_fields: 1,
+        },
         k => unreachable!("{k}"),
     }
 }
@@ -124,6 +131,12 @@ fn run_case(c: &Case) {
     b.alloc_registers(8);
     b.alloc_cursor();
     b.add(Insn::Integer { value: 1, dest: 1 });
+    if KINDS[c.kind] == "IdxDelete" {
+        b.add(Insn::OpenEphemeralIndex {
+            cursor: 0,
+            key_info: KeyInfo::new(1),
+        });
+    }
     b.add(insn(c));
     b.add(Insn::Halt);
     if let Ok(mut p) = b.finish(0) {
