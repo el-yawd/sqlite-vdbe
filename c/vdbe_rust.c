@@ -195,6 +195,85 @@ SQLITE_API Index *sqlite3_vdbe_empty_index(void){
 }
 
 /*
+** Add a call to the SQL function zName with nArg arguments: OP_Function or
+** OP_PureFunc (P1 constant mask, P2 first argument, P3 result), OP_AggStep
+** or OP_AggInverse (P2 first argument, P3 accumulator), OP_AggFinal (P1
+** accumulator) or OP_AggValue (P1 accumulator, P3 result).
+**
+** If the function reads a collating sequence (SQLITE_FUNC_NEEDCOLL, such as
+** min() and max()), SQLite reads it from an OP_CollSeq immediately before
+** the call, so one is added (BINARY) unless the previous op is one.
+**
+** Returns the address of the first op added, or a negative reason:
+**   -1 no such function with nArg arguments
+**   -2 part of SQL syntax (inline or internal), not callable
+**   -3 a window-only function
+**   -4 an aggregate, called as a scalar function
+**   -5 not an aggregate, used as one
+**   -6 no xInverse (AggInverse)
+**   -7 no xValue (AggValue)
+**   -8 out of memory
+*/
+SQLITE_API int sqlite3_vdbe_add_function(
+  Vdbe *p, int op, int p1, int p2, int p3, int nArg, const char *zName
+){
+  sqlite3 *db = p->db;
+  FuncDef *pDef;
+  int addr, isAgg;
+  isAgg = op==OP_AggStep || op==OP_AggInverse || op==OP_AggFinal
+       || op==OP_AggValue;
+  if( nArg<0 || nArg>SQLITE_MAX_FUNCTION_ARG ) return -1;
+  pDef = sqlite3FindFunction(db, zName, nArg, ENC(db), 0);
+  if( pDef==0 ) return -1;
+  if( pDef->funcFlags & (SQLITE_FUNC_INLINE|SQLITE_FUNC_INTERNAL) ) return -2;
+  if( pDef->funcFlags & SQLITE_FUNC_WINDOW ) return -3;
+  if( !isAgg && pDef->xFinalize!=0 ) return -4;
+  if( isAgg && pDef->xFinalize==0 ) return -5;
+  if( op==OP_AggInverse && pDef->xInverse==0 ) return -6;
+  if( op==OP_AggValue && pDef->xValue==0 ) return -7;
+
+  addr = sqlite3VdbeCurrentAddr(p);
+  if( (pDef->funcFlags & SQLITE_FUNC_NEEDCOLL)!=0
+   && (addr==0 || p->aOp[addr-1].opcode!=OP_CollSeq)
+  ){
+    CollSeq *pColl = sqlite3FindCollSeq(db, ENC(db), sqlite3StrBINARY, 0);
+    sqlite3VdbeAddOp4(p, OP_CollSeq, 0, 0, 0, (char*)pColl, P4_COLLSEQ);
+  }
+  switch( op ){
+    case OP_Function:
+    case OP_PureFunc:
+      if( sqlite3VdbeAddFunctionCall(p->pParse, p1, p2, p3, nArg, pDef,
+                                     op==OP_PureFunc ? NC_IsCheck : 0)==0 ){
+        return -8;
+      }
+      break;
+    case OP_AggStep:
+    case OP_AggInverse:
+      /* OP_AggInverse must have P1==1, OP_AggStep P1==0 */
+      sqlite3VdbeAddOp4(p, op, op==OP_AggInverse, p2, p3, (char*)pDef,
+                        P4_FUNCDEF);
+      sqlite3VdbeChangeP5(p, (u16)nArg);
+      break;
+    default: /* OP_AggFinal, OP_AggValue */
+      sqlite3VdbeAddOp4(p, op, p1, nArg, op==OP_AggValue ? p3 : 0,
+                        (char*)pDef, P4_FUNCDEF);
+      break;
+  }
+  return db->mallocFailed ? -8 : addr;
+}
+
+/*
+** Add an OP_CollSeq whose P4 is the collating sequence zColl (BINARY,
+** NOCASE, RTRIM, or one registered on the connection). Returns the address,
+** or -1 if zColl is unknown.
+*/
+SQLITE_API int sqlite3_vdbe_add_collseq(Vdbe *p, int p1, const char *zColl){
+  CollSeq *pColl = sqlite3FindCollSeq(p->db, ENC(p->db), zColl, 0);
+  if( pColl==0 || pColl->xCmp==0 ) return -1;
+  return sqlite3VdbeAddOp4(p, OP_CollSeq, p1, 0, 0, (char*)pColl, P4_COLLSEQ);
+}
+
+/*
 ** Add an opcode whose P4 is a new KeyInfo (P4_KEYINFO; the program frees it).
 **
 ** nKey key fields, then nExtra more fields (such as a rowid) that compare

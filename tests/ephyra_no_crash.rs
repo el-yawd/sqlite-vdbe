@@ -1,8 +1,7 @@
 //! Property test (ephyra): instructions that need an object SQLite builds
-//! internally (a FuncDef, a KeyInfo, an affinity string, an Index) never
-//! crash the process. Until the crate can supply that object, `finish` rejects them
-//! with `Error::Unsupported`; once it can, they must run (or, if malformed,
-//! be rejected with `Error::InvalidInsn`).
+//! internally (a FuncDef or function context, a KeyInfo, an affinity string,
+//! an Index, a CollSeq before `min`/`max`) never crash the process: they run,
+//! or `finish` rejects them.
 //!
 //! A segfault can't be caught in-process, so each case runs in a child
 //! process: this test binary, re-run with `--exact crash_probe_child` and the
@@ -24,7 +23,6 @@ const KINDS: &[&str] = &[
     "Function",
     "PureFunc",
     "AggStep",
-    "AggStep1",
     "AggFinal",
     "AggValue",
     "AggInverse",
@@ -33,6 +31,11 @@ const KINDS: &[&str] = &[
     // SQLite clears the column cache of cursor P3.
     "SorterData",
 ];
+
+/// Aggregates with 0, 1 and 2 arguments.
+const AGGREGATES: [&str; 3] = ["count", "min", "group_concat"];
+/// Aggregates with an inverse and a value function.
+const WINDOW_AGGREGATES: [&str; 3] = ["count", "sum", "group_concat"];
 
 /// Registers 1..=8 exist; cursor 0 exists.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,40 +90,42 @@ fn insn(c: &Case) -> Insn {
             db_num: 0,
             flags: 0,
         },
+        // `max` and `min` read a CollSeq from the instruction before.
         "Function" => Insn::Function {
-            const_mask: 0,
+            name: ["changes", "abs", "max"][n as usize].into(),
             args: a,
+            num_args: n,
             dest: d,
         },
         "PureFunc" => Insn::PureFunc {
-            const_mask: 0,
+            name: ["changes", "abs", "max"][n as usize].into(),
             args: a,
+            num_args: n,
             dest: d,
         },
         "AggStep" => Insn::AggStep {
-            func_def: 0,
+            name: AGGREGATES[n as usize].into(),
             args: a,
-            accum: d,
             num_args: n,
-        },
-        "AggStep1" => Insn::AggStep1 {
-            is_inverse: 0,
-            args: a,
             accum: d,
-            num_args: n as u16,
         },
         "AggFinal" => Insn::AggFinal {
-            accum: d,
+            name: AGGREGATES[n as usize].into(),
             num_args: n,
+            accum: d,
         },
         "AggValue" => Insn::AggValue {
+            name: WINDOW_AGGREGATES[n as usize].into(),
             num_args: n,
-            dest: d,
-        },
-        "AggInverse" => Insn::AggInverse {
-            args: a,
             accum: d,
-            num_args: n as u16,
+            dest: b,
+        },
+        // After an AggStep of the same row (see run_case).
+        "AggInverse" => Insn::AggInverse {
+            name: WINDOW_AGGREGATES[n as usize].into(),
+            args: a,
+            num_args: n,
+            accum: d,
         },
         "IdxDelete" => Insn::IdxDelete {
             cursor: 0,
@@ -166,6 +171,15 @@ fn run_case(c: &Case) {
             let _ = p.step();
         }
         return;
+    }
+    if KINDS[c.kind] == "AggInverse" {
+        let n = c.count;
+        b.add(Insn::AggStep {
+            name: WINDOW_AGGREGATES[n as usize].into(),
+            args: c.regs[0],
+            num_args: n,
+            accum: c.regs[2],
+        });
     }
     if KINDS[c.kind] == "IdxDelete" {
         b.add(Insn::OpenEphemeralIndex {

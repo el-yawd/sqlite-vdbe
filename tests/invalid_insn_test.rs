@@ -1,0 +1,188 @@
+//! `finish` rejects instructions SQLite would run out of bounds or with the
+//! wrong object: malformed affinity lists, and function instructions that
+//! name no function callable that way.
+
+use sqlite_vdbe::{Affinity, Connection, Error, Insn};
+
+fn finish_with(insn: Insn) -> Result<(), Error> {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    b.alloc_registers(4);
+    b.alloc_cursor();
+    b.add(insn);
+    b.add(Insn::Halt);
+    b.finish(0).map(|_| ())
+}
+
+#[test]
+fn malformed_instructions_are_rejected() {
+    let cases = [
+        (
+            Insn::Affinity {
+                start: 1,
+                affinities: vec![],
+            },
+            "Affinity",
+            "needs at least one affinity",
+        ),
+        (
+            Insn::MakeRecord {
+                start: 1,
+                count: 1,
+                dest: 3,
+                affinities: vec![Affinity::Text, Affinity::Text],
+            },
+            "MakeRecord",
+            "has more affinities than registers",
+        ),
+        (
+            Insn::AggStep {
+                name: "min".into(),
+                args: 1,
+                num_args: 2,
+                accum: 2,
+            },
+            "AggStep",
+            "uses one of its argument registers as the accumulator",
+        ),
+        (
+            Insn::Function {
+                name: "abs".into(),
+                args: 3,
+                num_args: 1,
+                dest: 3,
+            },
+            "Function",
+            "writes its result into one of its argument registers",
+        ),
+        (
+            Insn::AggValue {
+                name: "sum".into(),
+                num_args: 1,
+                accum: 2,
+                dest: 2,
+            },
+            "AggValue",
+            "writes its value into the accumulator",
+        ),
+    ];
+    for (insn, name, why) in cases {
+        match finish_with(insn) {
+            Err(Error::InvalidInsn { insn, reason }) => {
+                assert_eq!((insn, reason), (name, why));
+            }
+            other => panic!("{name}: expected InvalidInsn, got {:?}", other.err()),
+        }
+    }
+}
+
+#[test]
+fn well_formed_affinity_instructions_are_accepted() {
+    assert!(
+        finish_with(Insn::Affinity {
+            start: 1,
+            affinities: vec![Affinity::Integer, Affinity::Text],
+        })
+        .is_ok()
+    );
+    // A shorter list than `count` is allowed: the rest is used as is.
+    assert!(
+        finish_with(Insn::MakeRecord {
+            start: 1,
+            count: 2,
+            dest: 3,
+            affinities: vec![Affinity::Real],
+        })
+        .is_ok()
+    );
+}
+
+fn function_error(insns: Vec<Insn>) -> Option<(String, i32, &'static str)> {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    b.alloc_registers(4);
+    for insn in insns {
+        b.add(insn);
+    }
+    b.add(Insn::Halt);
+    match b.finish(0) {
+        Ok(_) => None,
+        Err(Error::Function {
+            name,
+            num_args,
+            reason,
+        }) => Some((name, num_args, reason)),
+        Err(e) => panic!("unexpected error {e}"),
+    }
+}
+
+fn scalar(name: &str, num_args: i32) -> Insn {
+    Insn::Function {
+        name: name.into(),
+        args: 1,
+        num_args,
+        dest: 4,
+    }
+}
+
+fn step(name: &str, num_args: i32, accum: i32) -> Insn {
+    Insn::AggStep {
+        name: name.into(),
+        args: 1,
+        num_args,
+        accum,
+    }
+}
+
+#[test]
+fn function_instructions_that_name_no_callable_function_are_rejected() {
+    let cases = [
+        (vec![scalar("no_such_function", 1)], "no such function"),
+        // abs takes one argument.
+        (vec![scalar("abs", 2)], "no such function"),
+        (
+            vec![scalar("coalesce", 2)],
+            "is part of SQL syntax, not callable",
+        ),
+        (vec![scalar("sum", 1)], "is an aggregate"),
+        (vec![step("abs", 1, 3)], "is not an aggregate"),
+        (vec![step("row_number", 0, 3)], "is a window-only function"),
+        (
+            vec![Insn::AggInverse {
+                name: "min".into(),
+                args: 1,
+                num_args: 1,
+                accum: 3,
+            }],
+            "has no inverse (not usable as a window function)",
+        ),
+        (
+            vec![step("sum", 1, 3), step("count", 1, 3)],
+            "uses the accumulator register of another aggregate",
+        ),
+    ];
+    for (insns, reason) in cases {
+        let what = format!("{insns:?}");
+        let got = function_error(insns).map(|(_, _, r)| r);
+        assert_eq!(got, Some(reason), "{what}");
+    }
+}
+
+#[test]
+fn callable_functions_are_accepted() {
+    assert_eq!(function_error(vec![scalar("ABS", 1)]), None);
+    assert_eq!(function_error(vec![scalar("max", 3)]), None);
+    // The same aggregate may step one accumulator many times.
+    assert_eq!(
+        function_error(vec![
+            step("sum", 1, 3),
+            step("SUM", 1, 3),
+            Insn::AggFinal {
+                name: "sum".into(),
+                num_args: 1,
+                accum: 3
+            },
+        ]),
+        None
+    );
+}
