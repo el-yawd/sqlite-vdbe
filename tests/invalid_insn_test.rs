@@ -166,9 +166,14 @@ fn cursors_opened_by_raw_ops_are_not_checked() {
     );
 }
 
+/// Builds an instruction from register 1.
+type MakeInsn = fn(Reg) -> Insn;
+/// Builds instructions from register 1.
+type MakeInsns = fn(Reg) -> Vec<Insn>;
+
 #[test]
 fn malformed_instructions_are_rejected() {
-    let cases: [(fn(Reg) -> Insn, _, _); 5] = [
+    let cases: [(MakeInsn, _, _); 5] = [
         (
             |r1| Insn::Affinity {
                 start: r1,
@@ -291,7 +296,7 @@ fn step(r1: Reg, name: &str, num_args: i32) -> Insn {
 
 #[test]
 fn function_instructions_that_name_no_callable_function_are_rejected() {
-    let cases: [(fn(Reg) -> Vec<Insn>, _); 8] = [
+    let cases: [(MakeInsns, _); 8] = [
         (
             |r1| vec![scalar(r1, "no_such_function", 1)],
             "no such function",
