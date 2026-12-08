@@ -2216,12 +2216,35 @@ pub enum Insn {
         low: i32,
     },
 
-    /// This opcode is a prefix opcode to SeekGE. It restricts the range of
-    /// values that the subsequent SeekGE will consider.
+    /// An optimization for a loop that looks up ascending keys in an index
+    /// (`x IN (...)`): before the `SeekGE` that must follow it, try stepping
+    /// the cursor forward up to `steps` entries instead of seeking. Results
+    /// are the same as without it. The pattern is:
+    ///
+    /// ```text
+    /// SeekScan { steps, target: found }
+    /// SeekGE   { cursor, target: miss, key, num_fields }
+    /// IdxGT    { cursor, target: miss, key, num_fields }
+    /// found:   (the cursor is on an entry matching the key)
+    /// ```
+    ///
+    /// If the cursor already matches the key, it jumps to `target` (past the
+    /// `IdxGT`); if it is past the key, it jumps to the `SeekGE`'s target;
+    /// otherwise the `SeekGE` runs. Keys must ascend from one lookup to the
+    /// next, or a key behind the cursor is reported missing.
+    ///
+    /// SQLite reads the next instruction as the `SeekGE`, so [`finish`]
+    /// returns [`Error::InvalidInsn`] unless it is a `SeekGE` on a cursor
+    /// opened with a `KeyInfo` (`OpenEphemeralIndex`, `OpenAutoindex`).
+    ///
+    /// Emitted with P1 = `steps`, P2 = `target`, P5 = 0.
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::InvalidInsn`]: crate::Error::InvalidInsn
     SeekScan {
-        /// Cursor number
-        cursor: i32,
-        /// Jump target
+        /// How many entries to step before falling back to the seek
+        steps: i32,
+        /// Where to jump when the cursor matches the key: past the `IdxGT`
         target: i32,
     },
 
@@ -3592,7 +3615,7 @@ impl Insn {
                 adjustment,
                 low,
             } => (*cursor, *adjustment, *low, 0),
-            Insn::SeekScan { cursor, target } => (*cursor, *target, 0, 0),
+            Insn::SeekScan { steps, target } => ((*steps).max(0), *target, 0, 0),
             Insn::ColumnsUsed { cursor } => (*cursor, 0, 0, 0),
             Insn::OpenDup {
                 cursor,

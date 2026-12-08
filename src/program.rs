@@ -142,6 +142,8 @@ pub struct ProgramBuilder {
     /// The first P4 string `add_with_comment` couldn't pass to SQLite (it
     /// has a NUL byte, or allocation failed). `finish` returns it.
     deferred_error: Option<Error>,
+    /// Cursors opened on an index (with a KeyInfo).
+    index_cursors: std::collections::HashSet<i32>,
     /// The aggregate (lowercase name, argument count) each accumulator
     /// register belongs to.
     accumulators: std::collections::HashMap<i32, (String, i32)>,
@@ -167,6 +169,7 @@ impl ProgramBuilder {
             instructions: Vec::new(),
             record_addrs: Vec::new(),
             deferred_error: None,
+            index_cursors: std::collections::HashSet::new(),
             accumulators: std::collections::HashMap::new(),
             _marker: PhantomData,
         })
@@ -286,6 +289,10 @@ impl ProgramBuilder {
         }
         if let Some(addr) = self.add_function_call(&insn, comment) {
             return addr;
+        }
+        if let Insn::OpenEphemeralIndex { cursor, .. } | Insn::OpenAutoindex { cursor, .. } = &insn
+        {
+            self.index_cursors.insert(*cursor);
         }
         let mut opcode = insn.raw_opcode() as i32;
         let (mut p1, p2, p3, p5) = insn.operands();
@@ -709,29 +716,57 @@ impl ProgramBuilder {
         unsafe { ffi::sqlite3_vdbe_op_count(self.raw) }
     }
 
+    /// The operands of the op at `addr`: (opcode, p1, p2, p3, p5).
+    fn op_at(&self, addr: i32) -> Option<(i32, i32, i32, i32, i32)> {
+        let (mut opcode, mut p1, mut p2, mut p3, mut p5) = (0, 0, 0, 0, 0);
+        let rc = unsafe {
+            ffi::sqlite3_vdbe_op_operands(
+                self.raw,
+                addr,
+                &mut opcode,
+                &mut p1,
+                &mut p2,
+                &mut p3,
+                &mut p5,
+            )
+        };
+        (rc == ffi::SQLITE_OK).then_some((opcode, p1, p2, p3, p5))
+    }
+
+    /// SQLite reads the op after a `SeekScan` as its `SeekGE`, and compares
+    /// with that cursor's KeyInfo. Check it is a `SeekGE` on an index cursor.
+    fn check_seek_scans(&self) -> Result<()> {
+        let n_ops = unsafe { ffi::sqlite3_vdbe_op_count(self.raw) };
+        for addr in 0..n_ops {
+            if self.op_at(addr).map(|o| o.0) != Some(RawOpcode::SeekScan as i32) {
+                continue;
+            }
+            let ok = match self.op_at(addr + 1) {
+                Some((op, cursor, ..)) => {
+                    op == RawOpcode::SeekGE as i32 && self.index_cursors.contains(&cursor)
+                }
+                None => false,
+            };
+            if !ok {
+                return Err(Error::InvalidInsn {
+                    insn: "SeekScan",
+                    reason: "must be followed by a SeekGE on an index cursor",
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// The highest parameter number any `Variable` reads, or 0. Scans
     /// SQLite's opcode array, so ops added with `add_op*` count too.
     fn max_variable_param(&self) -> i32 {
         let n_ops = unsafe { ffi::sqlite3_vdbe_op_count(self.raw) };
-        let mut max = 0;
-        for addr in 0..n_ops {
-            let (mut opcode, mut p1, mut p2, mut p3, mut p5) = (0, 0, 0, 0, 0);
-            let rc = unsafe {
-                ffi::sqlite3_vdbe_op_operands(
-                    self.raw,
-                    addr,
-                    &mut opcode,
-                    &mut p1,
-                    &mut p2,
-                    &mut p3,
-                    &mut p5,
-                )
-            };
-            if rc == ffi::SQLITE_OK && opcode == RawOpcode::Variable as i32 {
-                max = max.max(p1);
-            }
-        }
-        max
+        (0..n_ops)
+            .filter_map(|addr| self.op_at(addr))
+            .filter(|op| op.0 == RawOpcode::Variable as i32)
+            .map(|op| op.1)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Finish building the program and prepare for execution
@@ -759,6 +794,7 @@ impl ProgramBuilder {
         if let Some(e) = self.deferred_error.take() {
             return Err(e);
         }
+        self.check_seek_scans()?;
         unsafe {
             // SQLite leaves registers undefined (MEM_Undefined), not NULL, until
             // they are written, and reading one reads garbage. Like SQLite's own
