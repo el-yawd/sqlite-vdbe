@@ -7,6 +7,17 @@ version may break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `Insn::IsTypeReg`: jump on the type of the value in a register (`IsType`
+  with P1 = -1), which typed cursors could no longer express.
+
+### Fixed
+
+- `IsType` left P4 unset, so for a column past the end of the row SQLite
+  computed its type as `1 << -1`. It is now NULL, as `Column` reads it.
+  `finish` rejects `IsType` on a cursor that is never opened.
+
 ## [0.1.0] - 2026-12-08
 
 The road to 0.1.0: every `Insn` was audited against SQLite's own opcode

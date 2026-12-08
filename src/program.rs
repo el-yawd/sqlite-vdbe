@@ -719,6 +719,12 @@ impl ProgramBuilder {
                 self.column_reads.push((cursor.0, *column));
                 None
             }
+            // IsType reads the cursor's decoded row: it must be opened (any
+            // column number is safe).
+            Insn::IsType { cursor, .. } => {
+                self.column_reads.push((cursor.0, 0));
+                None
+            }
             _ => None,
         };
         if let Some((cursor, open)) = open {

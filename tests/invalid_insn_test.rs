@@ -557,3 +557,26 @@ fn copy_and_move_misuse_is_rejected() {
         None
     );
 }
+
+#[test]
+fn is_type_on_a_cursor_never_opened_is_rejected() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    let cursor = b.alloc_cursor();
+    let target = b.make_label();
+    b.add(Insn::IsType {
+        cursor,
+        target,
+        column: 0,
+        type_mask: 0x10,
+    });
+    b.resolve_label(target);
+    b.add(Insn::Halt);
+    match b.finish(0) {
+        Err(Error::InvalidInsn { insn, reason }) => assert_eq!(
+            (insn, reason),
+            ("Column", "reads from a cursor that is never opened")
+        ),
+        other => panic!("expected InvalidInsn, got {:?}", other.err()),
+    }
+}
