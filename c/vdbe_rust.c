@@ -87,6 +87,25 @@ SQLITE_API int sqlite3_vdbe_op_count(Vdbe *p){
 }
 
 /*
+** Read the opcode number and operands of the opcode at addr as SQLite holds them (after
+** sqlite3VdbeMakeReady, jump labels are resolved to addresses).
+** Returns SQLITE_OK, or SQLITE_RANGE if addr is out of range.
+*/
+SQLITE_API int sqlite3_vdbe_op_operands(
+  Vdbe *p, int addr, int *opcode, int *p1, int *p2, int *p3, int *p5
+){
+  VdbeOp *op;
+  if( p==0 || addr<0 || addr>=p->nOp ) return SQLITE_RANGE;
+  op = &p->aOp[addr];
+  *opcode = op->opcode;
+  *p1 = op->p1;
+  *p2 = op->p2;
+  *p3 = op->p3;
+  *p5 = op->p5;
+  return SQLITE_OK;
+}
+
+/*
 ** Get the current VDBE state.
 ** Returns: 0=INIT, 1=READY, 2=RUN, 3=HALT
 */

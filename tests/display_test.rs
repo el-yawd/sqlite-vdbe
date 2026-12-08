@@ -58,12 +58,14 @@ fn test_program_instructions_accessor() {
     let program = builder.finish(1).unwrap();
     let instructions = program.instructions();
 
-    assert_eq!(instructions.len(), 3);
-    assert_eq!(instructions[0].opcode, "Integer");
-    assert_eq!(instructions[0].p1, 42);
-    assert_eq!(instructions[0].p2, r1);
-    assert_eq!(instructions[0].comment, "the answer");
+    // Index == address. Address 0 is the Init that every program starts with.
+    assert_eq!(instructions.len(), 4);
+    assert_eq!(instructions[0].opcode, "Init");
+    assert_eq!(instructions[1].opcode, "Integer");
+    assert_eq!(instructions[1].p1, 42);
+    assert_eq!(instructions[1].p2, r1);
+    assert_eq!(instructions[1].comment, "the answer");
 
-    assert_eq!(instructions[1].opcode, "ResultRow");
-    assert_eq!(instructions[2].opcode, "Halt");
+    assert_eq!(instructions[2].opcode, "ResultRow");
+    assert_eq!(instructions[3].opcode, "Halt");
 }

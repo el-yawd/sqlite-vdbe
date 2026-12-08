@@ -136,6 +136,8 @@ pub struct ProgramBuilder {
     next_cursor: i32,
     /// Recorded instructions for display purposes
     instructions: Vec<InsnRecord>,
+    /// The address each entry of `instructions` was added at.
+    record_addrs: Vec<i32>,
     // Mark as !Send and !Sync
     _marker: PhantomData<*const ()>,
 }
@@ -156,6 +158,7 @@ impl ProgramBuilder {
             next_register: 1, // Register 0 is reserved
             next_cursor: 0,
             instructions: Vec::new(),
+            record_addrs: Vec::new(),
             _marker: PhantomData,
         })
     }
@@ -261,7 +264,9 @@ impl ProgramBuilder {
             None => String::new(),
         };
 
-        // Record instruction for display
+        // Record instruction for display, with the address it is about to get
+        self.record_addrs
+            .push(unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) });
         self.instructions.push(InsnRecord {
             opcode: name,
             p1,
@@ -501,8 +506,46 @@ impl ProgramBuilder {
             ffi::sqlite3_vdbe_make_ready(self.raw, self.next_register, self.next_cursor);
         }
 
-        // Take ownership of instructions before forget
-        let instructions = std::mem::take(&mut self.instructions);
+        // The listing is built from SQLite's own opcode array, which includes
+        // the `Init` at address 0 that `sqlite3VdbeCreate` adds, ops added with
+        // the legacy `add_op*` methods, resolved jump labels and later changes
+        // such as `change_p5` or `jump_here`. P4 text and comments come from
+        // the records `add_with_comment` kept, matched by address.
+        let mut recorded: std::collections::HashMap<i32, InsnRecord> = self
+            .record_addrs
+            .drain(..)
+            .zip(std::mem::take(&mut self.instructions))
+            .collect();
+        let n_ops = unsafe { ffi::sqlite3_vdbe_op_count(self.raw) };
+        let mut instructions = Vec::with_capacity(n_ops.max(0) as usize);
+        for addr in 0..n_ops {
+            let (mut opcode, mut p1, mut p2, mut p3, mut p5) = (0, 0, 0, 0, 0);
+            let rc = unsafe {
+                ffi::sqlite3_vdbe_op_operands(
+                    self.raw,
+                    addr,
+                    &mut opcode,
+                    &mut p1,
+                    &mut p2,
+                    &mut p3,
+                    &mut p5,
+                )
+            };
+            if rc != ffi::SQLITE_OK {
+                break;
+            }
+            let mut rec = recorded.remove(&addr).unwrap_or_else(|| InsnRecord {
+                opcode: opcode_name(opcode),
+                p1,
+                p2,
+                p3,
+                p4: String::new(),
+                p5: 0,
+                comment: String::new(),
+            });
+            (rec.p1, rec.p2, rec.p3, rec.p5) = (p1, p2, p3, p5 as u16);
+            instructions.push(rec);
+        }
 
         // Transfer ownership to Program (don't drop the Vdbe here)
         let program = Program {
@@ -850,9 +893,12 @@ impl Program {
         self.raw
     }
 
-    /// Get the recorded instructions
+    /// Get the program's instructions, indexed by address
     ///
-    /// Returns a slice of all instructions that were added to this program.
+    /// This is the whole program as SQLite will run it: address 0 is the
+    /// `Init` every program starts with, then everything that was added.
+    /// Operands are read back after `finish`, so jump labels show as resolved
+    /// addresses. P4 text and comments are those given to `add_with_comment`.
     pub fn instructions(&self) -> &[InsnRecord] {
         &self.instructions
     }
@@ -904,4 +950,15 @@ mod tests {
         let addr = Address(42);
         assert_eq!(format!("{}", addr), "@42");
     }
+}
+
+/// The name SQLite uses for an opcode number (as shown by `EXPLAIN`).
+fn opcode_name(opcode: i32) -> String {
+    let name = unsafe { ffi::sqlite3OpcodeName(opcode) };
+    if name.is_null() {
+        return format!("Op{opcode}");
+    }
+    unsafe { std::ffi::CStr::from_ptr(name) }
+        .to_string_lossy()
+        .into_owned()
 }
