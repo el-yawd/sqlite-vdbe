@@ -707,12 +707,19 @@ impl Program {
 
     /// Get column value as a blob (binary data)
     ///
-    /// Returns `None` if the column is NULL.
+    /// Returns `None` if the column is NULL. A zero-length value (an empty
+    /// blob or empty text) is `Some(&[])`.
     pub fn column_blob(&self, idx: i32) -> Option<&[u8]> {
         unsafe {
             let ptr = ffi::sqlite3_column_blob(self.raw as *mut ffi::sqlite3_stmt, idx);
             if ptr.is_null() {
-                return None;
+                // sqlite3_column_blob returns a NULL pointer for a zero-length
+                // value too, so only the column type says whether it is NULL.
+                return if self.column_type(idx) == ffi::SQLITE_NULL {
+                    None
+                } else {
+                    Some(&[])
+                };
             }
             let bytes = ffi::sqlite3_column_bytes(self.raw as *mut ffi::sqlite3_stmt, idx);
             Some(std::slice::from_raw_parts(ptr as *const u8, bytes as usize))
