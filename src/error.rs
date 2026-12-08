@@ -10,7 +10,12 @@ use crate::ffi;
 #[non_exhaustive]
 pub enum Error {
     /// SQLite returned an error code
-    Sqlite { code: i32, message: Option<String> },
+    Sqlite {
+        /// The result code (see [`codes`](crate::codes))
+        code: i32,
+        /// SQLite's error message, if any
+        message: Option<String>,
+    },
     /// Invalid path (non-UTF8 or contains null byte)
     InvalidPath,
     /// String conversion failed (contains null byte)

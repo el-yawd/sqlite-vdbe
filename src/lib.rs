@@ -1,104 +1,108 @@
-//! # sqlite-vdbe
+//! Build and run SQLite bytecode programs directly.
 //!
-//! Low-level access to SQLite's VDBE (Virtual Database Engine) bytecode.
+//! SQLite compiles every SQL statement into a program for its virtual
+//! machine, the VDBE (Virtual DataBase Engine), and runs that. This crate
+//! lets you write those programs yourself, without SQL: for a language or
+//! query engine that compiles to SQLite bytecode, for testing the VDBE, or
+//! for learning how SQLite works. It bundles SQLite 3.55.0.
 //!
-//! This crate allows you to create and execute VDBE programs directly,
-//! without going through SQL parsing. This is useful for:
-//!
-//! - Building custom query engines on top of SQLite's storage
-//! - Testing VDBE behavior
-//! - Learning how SQLite works internally
-//! - Implementing specialized database operations
-//!
-//! ## Example
-//!
-//! ```no_run
-//! use sqlite_vdbe::{Connection, Insn, StepResult};
-//!
-//! fn main() -> sqlite_vdbe::Result<()> {
-//!     // Open an in-memory database
-//!     let mut conn = Connection::open_in_memory()?;
-//!
-//!     // Create a program that computes 1 + 2
-//!     let mut builder = conn.new_program()?;
-//!
-//!     // Allocate registers
-//!     let r1 = builder.alloc_register();  // Will hold 1
-//!     let r2 = builder.alloc_register();  // Will hold 2
-//!     let r3 = builder.alloc_register();  // Will hold result
-//!
-//!     // Build the program using the ergonomic instruction API
-//!     builder.add(Insn::Integer { value: 1, dest: r1 });
-//!     builder.add(Insn::Integer { value: 2, dest: r2 });
-//!     builder.add(Insn::Add { lhs: r1, rhs: r2, dest: r3 });
-//!     builder.add(Insn::ResultRow { start: r3, count: 1 });
-//!     builder.add(Insn::Halt);
-//!
-//!     // Finish building and execute
-//!     let mut program = builder.finish(1)?;
-//!
-//!     match program.step()? {
-//!         StepResult::Row => {
-//!             let value = program.column_int(0);
-//!             println!("Result: {}", value);  // Prints: Result: 3
-//!         }
-//!         StepResult::Done => {
-//!             println!("No results");
-//!         }
-//!     }
-//!
-//!     Ok(())
-//! }
 //! ```
-//!
-//! ## VDBE Overview
-//!
-//! The VDBE is a register-based virtual machine. Key concepts:
-//!
-//! - **Registers**: Memory cells that hold values (integers, floats, strings, blobs, NULL)
-//! - **Instructions**: Operations that manipulate registers and database state
-//! - **Cursors**: Handles for iterating over database tables/indexes
-//! - **Program**: A sequence of instructions that can be executed
-//!
-//! ### Register Conventions
-//!
-//! - Registers are 1-based (register 0 is reserved)
-//! - Use `builder.alloc_register()` to allocate registers
-//! - Result values are stored in the register specified by the `dest` field
-//!
-//! ### Common Instruction Patterns
-//!
-//! ```no_run
-//! use sqlite_vdbe::{Connection, Insn};
+//! use sqlite_vdbe::{Connection, Insn, StepResult};
 //!
 //! let mut conn = Connection::open_in_memory()?;
 //! let mut b = conn.new_program()?;
-//! let (r1, r2, r3) = (b.alloc_register(), b.alloc_register(), b.alloc_register());
-//! let end = b.make_label();
 //!
-//! // Load a constant integer
-//! b.add(Insn::Integer { value: 42, dest: r1 });
-//! // Arithmetic: dest = lhs + rhs
-//! b.add(Insn::Add { lhs: r1, rhs: r2, dest: r3 });
-//! // Conditional jump to a label
-//! b.add(Insn::If { src: r1, target: end, jump_if_null: false });
-//! // Output a row of results (r1..r3)
-//! b.add(Insn::ResultRow { start: r1, count: 3 });
-//! b.resolve_label(end);
+//! // Count down from 3, returning one row per step.
+//! let n = b.alloc_register();
+//! b.add(Insn::Integer { value: 3, dest: n });
+//! let top = b.label_here();
+//! let done = b.make_label();
+//! b.add(Insn::IfNot { src: n, target: done, jump_if_null: true });
+//! b.add(Insn::ResultRow { start: n, count: 1 });
+//! b.add(Insn::AddImm { dest: n, value: -1 });
+//! b.add(Insn::Goto { target: top });
+//! b.resolve_label(done);
 //! b.add(Insn::Halt);
+//!
+//! let mut program = b.finish(1)?;
+//! let mut rows = Vec::new();
+//! while program.step()? == StepResult::Row {
+//!     rows.push(program.column_int(0));
+//! }
+//! assert_eq!(rows, [3, 2, 1]);
 //! # Ok::<(), sqlite_vdbe::Error>(())
 //! ```
 //!
-//! ## Thread Safety
+//! # The program model
 //!
-//! This crate is designed for single-threaded use. `Connection`, `ProgramBuilder`,
-//! and `Program` are all `!Send` and `!Sync`. SQLite connections should only be
-//! used from the thread that created them.
+//! A program is a list of instructions ([`Insn`]), run from the first. Each
+//! names its operands with handles that only a [`ProgramBuilder`] makes:
 //!
-//! ## Safety
+//! - **Registers** ([`Reg`]) hold one value each ([`Value`]: NULL, integer,
+//!   real, text or blob) and start as NULL. [`alloc_register`] gives one,
+//!   [`alloc_registers`] a run (`first + n` is the n-th).
+//! - **Cursors** ([`Cursor`]) point into a b-tree: a table, an index (ordered
+//!   by a [`KeyInfo`]), a sorter or a pseudo-table. [`alloc_cursor`] gives
+//!   one; an `Open*` instruction opens it.
+//! - **Labels** ([`Label`]) are jump targets: [`make_label`] for a place not
+//!   added yet ([`resolve_label`] fixes it later), [`label_here`] for the
+//!   next instruction.
 //!
-//! This crate uses `unsafe` internally to call into SQLite's C API. The safe
-//! Rust wrappers ensure proper memory management and prevent common errors.
+//! `ResultRow` makes [`Program::step`] return [`StepResult::Row`]; read the
+//! row with `column_*`, then step again. `Halt` ends the program.
+//! [`Program::instructions`] and `Display` show it as SQLite's `EXPLAIN`
+//! does.
+//!
+//! Each `Insn` documents its fields; SQLite's own reference for every
+//! opcode is <https://sqlite.org/opcode.html>. [`Insn::Raw`] emits any
+//! opcode with raw operands, without the checks below.
+//!
+//! # What `finish` checks
+//!
+//! The VDBE trusts its program: a wrong operand is not an error but a
+//! crash or a wrong answer. [`ProgramBuilder::finish`] rejects, with
+//! [`Error::InvalidInsn`] or [`Error::Function`], the mistakes SQLite would
+//! act on unchecked, among them:
+//!
+//! - a register or cursor this builder did not allocate, or a register run
+//!   past the end of an allocation;
+//! - `Column` on a cursor never opened, past its columns, or on a sorter;
+//! - overlapping registers where SQLite needs them apart (a function's
+//!   result and its arguments, `Move`'s source and destination);
+//! - malformed lists (an empty affinity list, `Copy` of 0 registers) and
+//!   out-of-range parameters;
+//! - instruction pairs SQLite requires (`SeekScan` before `SeekGE`) and
+//!   functions that do not exist or are not callable that way.
+//!
+//! What it cannot check is what only happens at run time: reading a
+//! cursor after `Close`, an `AggInverse` of a row no `AggStep` added, or a
+//! program that never halts. Those are the caller's to get right, as each
+//! instruction's documentation says. A crash from a program that passes
+//! `finish` and breaks none of those rules is a bug in this crate; please
+//! report it (see `SECURITY.md`).
+//!
+//! # SQL
+//!
+//! [`Connection::prepare`] compiles SQL as usual, into the same [`Program`]
+//! type, which is handy for setting up tables or checking a built program
+//! against the SQL it implements. A built program reads bound parameters
+//! with `Insn::Variable` ([`Program::bind`]).
+//!
+//! # Threads
+//!
+//! SQLite is compiled in multi-thread mode: connections on different
+//! threads are independent. [`Connection`], [`ProgramBuilder`] and
+//! [`Program`] are neither `Send` nor `Sync`, so each stays on the thread
+//! that created it.
+//!
+//! [`alloc_register`]: ProgramBuilder::alloc_register
+//! [`alloc_registers`]: ProgramBuilder::alloc_registers
+//! [`alloc_cursor`]: ProgramBuilder::alloc_cursor
+//! [`make_label`]: ProgramBuilder::make_label
+//! [`resolve_label`]: ProgramBuilder::resolve_label
+//! [`label_here`]: ProgramBuilder::label_here
+
+#![warn(missing_docs)]
 
 pub mod connection;
 pub mod error;
@@ -121,17 +125,65 @@ pub use value::Value;
 pub use connection::OpenFlags;
 pub use value::ValueType;
 
-/// SQLite's primary result codes, as returned by [`Error::sqlite_code`].
+/// SQLite's primary result codes, as returned by [`Error::sqlite_code`]
+/// (see <https://sqlite.org/rescode.html>).
 ///
 /// [`Error::sqlite_code`]: crate::Error::sqlite_code
 pub mod codes {
-    pub use crate::ffi::{
-        SQLITE_ABORT, SQLITE_AUTH, SQLITE_BUSY, SQLITE_CANTOPEN, SQLITE_CONSTRAINT, SQLITE_CORRUPT,
-        SQLITE_EMPTY, SQLITE_ERROR, SQLITE_FORMAT, SQLITE_FULL, SQLITE_INTERNAL, SQLITE_INTERRUPT,
-        SQLITE_IOERR, SQLITE_LOCKED, SQLITE_MISMATCH, SQLITE_MISUSE, SQLITE_NOLFS, SQLITE_NOMEM,
-        SQLITE_NOTADB, SQLITE_NOTFOUND, SQLITE_OK, SQLITE_PERM, SQLITE_PROTOCOL, SQLITE_RANGE,
-        SQLITE_READONLY, SQLITE_SCHEMA, SQLITE_TOOBIG,
-    };
+    /// Successful result
+    pub const SQLITE_OK: i32 = 0;
+    /// Generic error
+    pub const SQLITE_ERROR: i32 = 1;
+    /// Internal logic error in SQLite
+    pub const SQLITE_INTERNAL: i32 = 2;
+    /// Access permission denied
+    pub const SQLITE_PERM: i32 = 3;
+    /// Callback routine requested an abort
+    pub const SQLITE_ABORT: i32 = 4;
+    /// The database file is locked
+    pub const SQLITE_BUSY: i32 = 5;
+    /// A table in the database is locked
+    pub const SQLITE_LOCKED: i32 = 6;
+    /// A malloc() failed
+    pub const SQLITE_NOMEM: i32 = 7;
+    /// Attempt to write a readonly database
+    pub const SQLITE_READONLY: i32 = 8;
+    /// Operation terminated by sqlite3_interrupt()
+    pub const SQLITE_INTERRUPT: i32 = 9;
+    /// Some kind of disk I/O error occurred
+    pub const SQLITE_IOERR: i32 = 10;
+    /// The database disk image is malformed
+    pub const SQLITE_CORRUPT: i32 = 11;
+    /// Unknown opcode in sqlite3_file_control()
+    pub const SQLITE_NOTFOUND: i32 = 12;
+    /// Insertion failed because database is full
+    pub const SQLITE_FULL: i32 = 13;
+    /// Unable to open the database file
+    pub const SQLITE_CANTOPEN: i32 = 14;
+    /// Database lock protocol error
+    pub const SQLITE_PROTOCOL: i32 = 15;
+    /// Internal use only
+    pub const SQLITE_EMPTY: i32 = 16;
+    /// The database schema changed
+    pub const SQLITE_SCHEMA: i32 = 17;
+    /// String or BLOB exceeds size limit
+    pub const SQLITE_TOOBIG: i32 = 18;
+    /// Abort due to constraint violation
+    pub const SQLITE_CONSTRAINT: i32 = 19;
+    /// Data type mismatch
+    pub const SQLITE_MISMATCH: i32 = 20;
+    /// Library used incorrectly
+    pub const SQLITE_MISUSE: i32 = 21;
+    /// Uses OS features not supported on host
+    pub const SQLITE_NOLFS: i32 = 22;
+    /// Authorization denied
+    pub const SQLITE_AUTH: i32 = 23;
+    /// Not used
+    pub const SQLITE_FORMAT: i32 = 24;
+    /// Parameter index out of range
+    pub const SQLITE_RANGE: i32 = 25;
+    /// File opened that is not a database file
+    pub const SQLITE_NOTADB: i32 = 26;
 }
 
 #[cfg(test)]
