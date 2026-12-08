@@ -66,12 +66,48 @@ SQLITE_API void sqlite3_vdbe_release_parse(Vdbe *p){
 ** This must be called after all opcodes have been added and before
 ** sqlite3_step() is called.
 */
+/*
+** SQLite resolves labels only in P2, and only for opcodes flagged
+** OPFLG_JUMP (sqlite3VdbeMakeReady). Its code generator never puts one
+** anywhere else, but a built program may:
+**   - the P1 and P3 targets of OP_Jump, and the P3 entry point of
+**     OP_InitCoroutine;
+**   - the P2 target of opcodes that jump without the flag:
+**     OP_SorterCompare, OP_SequenceTest, OP_SeekScan.
+** Resolve those, or SQLite jumps to aOp[label-1].
+*/
+static void resolveOtherLabels(Vdbe *p, Parse *pParse){
+  int i;
+  for(i=0; i<p->nOp; i++){
+    VdbeOp *pOp = &p->aOp[i];
+    if( pOp->opcode==OP_SorterCompare || pOp->opcode==OP_SequenceTest
+     || pOp->opcode==OP_SeekScan
+    ){
+      if( pOp->p2<0 && ADDR(pOp->p2)<-pParse->nLabel ){
+        pOp->p2 = pParse->aLabel[ADDR(pOp->p2)];
+      }
+    }else if( pOp->opcode==OP_Jump ){
+      if( pOp->p1<0 && ADDR(pOp->p1)<-pParse->nLabel ){
+        pOp->p1 = pParse->aLabel[ADDR(pOp->p1)];
+      }
+      if( pOp->p3<0 && ADDR(pOp->p3)<-pParse->nLabel ){
+        pOp->p3 = pParse->aLabel[ADDR(pOp->p3)];
+      }
+    }else if( pOp->opcode==OP_InitCoroutine ){
+      if( pOp->p3<0 && ADDR(pOp->p3)<-pParse->nLabel ){
+        pOp->p3 = pParse->aLabel[ADDR(pOp->p3)];
+      }
+    }
+  }
+}
+
 SQLITE_API void sqlite3_vdbe_make_ready(Vdbe *p, int nMem, int nCursor, int nVar){
   Parse *pParse;
 
   if( p==0 || p->pParse==0 ) return;
 
   pParse = p->pParse;
+  if( pParse->aLabel ) resolveOtherLabels(p, pParse);
   pParse->nMem = nMem;
   pParse->nTab = nCursor;
   pParse->nVar = nVar;

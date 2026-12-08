@@ -14,57 +14,18 @@
 //! Values are drawn from a small pool so that keys collide (`'a'`, `'A'`,
 //! `'a '`; `1`, `1.0`).
 
+mod common;
+
 use std::cmp::Ordering;
 
+use common::{Coll, Comparator, load_key, pool, same_rows};
 use ephyra::Arbitrary;
 use ephyra::prelude::*;
-use sqlite_vdbe::{
-    Collation, Connection, Insn, KeyInfo, Program, ProgramBuilder, StepResult, Value as V,
-};
+use sqlite_vdbe::{Connection, Insn, KeyInfo, Program, ProgramBuilder, StepResult, Value as V};
 
 // ---------------------------------------------------------------------------
 // Generators
 // ---------------------------------------------------------------------------
-
-fn pool() -> Vec<V> {
-    vec![
-        V::Null,
-        V::Integer(-1),
-        V::Integer(0),
-        V::Integer(1),
-        V::Integer(2),
-        V::Real(-0.5),
-        V::Real(1.0),
-        V::Real(1.5),
-        V::Text(String::new()),
-        V::Text("a".into()),
-        V::Text("A".into()),
-        V::Text("a ".into()),
-        V::Text("ab".into()),
-        V::Text("b".into()),
-        V::Text("B".into()),
-        V::Blob(vec![]),
-        V::Blob(vec![0]),
-        V::Blob(vec![1]),
-    ]
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Arbitrary)]
-enum Coll {
-    Binary,
-    NoCase,
-    RTrim,
-}
-
-impl Coll {
-    fn collation(self) -> Collation {
-        match self {
-            Coll::Binary => Collation::Binary,
-            Coll::NoCase => Collation::NoCase,
-            Coll::RTrim => Collation::RTrim,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Arbitrary)]
 enum Dir {
@@ -141,57 +102,6 @@ fn cases() -> BoxGen<Case> {
 // ---------------------------------------------------------------------------
 // The model
 // ---------------------------------------------------------------------------
-
-/// Compares two values the way SQL does, one prepared statement per collation.
-struct Comparator {
-    conn: Connection,
-}
-
-impl Comparator {
-    fn new() -> Comparator {
-        Comparator {
-            conn: Connection::open_in_memory().unwrap(),
-        }
-    }
-
-    fn sql_int(&self, sql: &str, a: &V, b: &V) -> i64 {
-        let mut s = self.conn.prepare(sql).unwrap();
-        s.bind(1, a).unwrap();
-        s.bind(2, b).unwrap();
-        assert_eq!(s.step().unwrap(), StepResult::Row);
-        s.column_int64(0)
-    }
-
-    fn value(&self, a: &V, b: &V, coll: Coll) -> Ordering {
-        match (a, b) {
-            (V::Null, V::Null) => return Ordering::Equal,
-            (V::Null, _) => return Ordering::Less,
-            (_, V::Null) => return Ordering::Greater,
-            _ => {}
-        }
-        let c = coll.collation().name();
-        if self.sql_int(&format!("SELECT ?1 = ?2 COLLATE {c}"), a, b) == 1 {
-            Ordering::Equal
-        } else if self.sql_int(&format!("SELECT ?1 < ?2 COLLATE {c}"), a, b) == 1 {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        }
-    }
-
-    /// Compare `entry` with `probe` on the first `probe.len()` fields.
-    fn key(&self, fields: &[(Coll, bool)], entry: &[V], probe: &[V]) -> Ordering {
-        for (i, p) in probe.iter().enumerate() {
-            let (coll, desc) = fields[i];
-            let o = self.value(&entry[i], p, coll);
-            let o = if desc { o.reverse() } else { o };
-            if o != Ordering::Equal {
-                return o;
-            }
-        }
-        Ordering::Equal
-    }
-}
 
 /// One output row: the op's index, a tag, and a key (or NULLs).
 type Row = Vec<V>;
@@ -278,28 +188,6 @@ fn model(c: &Case, cmp: &Comparator) -> (Vec<Row>, bool) {
 // ---------------------------------------------------------------------------
 // The program
 // ---------------------------------------------------------------------------
-
-fn load(b: &mut ProgramBuilder, v: &V, dest: i32) {
-    b.add(match v {
-        V::Null => Insn::Null { dest, count: 0 },
-        V::Integer(i) => Insn::Int64 { value: *i, dest },
-        V::Real(r) => Insn::Real { value: *r, dest },
-        V::Text(t) => Insn::String8 {
-            value: t.clone(),
-            dest,
-        },
-        V::Blob(v) => Insn::Blob {
-            value: v.clone(),
-            dest,
-        },
-    });
-}
-
-fn load_key(b: &mut ProgramBuilder, k: &[V], start: i32) {
-    for (i, v) in k.iter().enumerate() {
-        load(b, v, start + i as i32);
-    }
-}
 
 fn build(c: &Case, b: &mut ProgramBuilder) {
     let n = c.fields.len() as i32;
@@ -518,17 +406,6 @@ fn run(mut p: Program, width: usize) -> (Vec<Row>, Option<Option<i32>>) {
             Err(e) => return (rows, Some(e.sqlite_code())),
         }
     }
-}
-
-fn same_rows(a: &[Row], b: &[Row]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| {
-            x.len() == y.len()
-                && x.iter().zip(y).all(|(u, v)| match (u, v) {
-                    (V::Real(p), V::Real(q)) => p.to_bits() == q.to_bits(),
-                    _ => u == v,
-                })
-        })
 }
 
 #[ephyra::test(gen = cases(), tests = 1000)]

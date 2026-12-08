@@ -30,6 +30,8 @@ const KINDS: &[&str] = &[
     "AggInverse",
     // On an empty index: the key is missing, so SQLite reads the Index in P4.
     "IdxDelete",
+    // SQLite clears the column cache of cursor P3.
+    "SorterData",
 ];
 
 /// Registers 1..=8 exist; cursor 0 exists.
@@ -66,13 +68,18 @@ fn insn(c: &Case) -> Insn {
         },
         "SorterOpen" => Insn::SorterOpen {
             cursor: 0,
-            num_columns: n,
+            key_info: KeyInfo::new(n as usize),
         },
         "Compare" => Insn::Compare {
             lhs: a,
             rhs: b,
-            count: n,
-            flags: 0,
+            key_info: KeyInfo::new(n as usize),
+        },
+        // On a sorted sorter at cursor 1, with cursor 0 never opened.
+        "SorterData" => Insn::SorterData {
+            cursor: 1,
+            dest: d,
+            pseudo_cursor: None,
         },
         "ReopenIdx" => Insn::ReopenIdx {
             cursor: 0,
@@ -131,6 +138,35 @@ fn run_case(c: &Case) {
     b.alloc_registers(8);
     b.alloc_cursor();
     b.add(Insn::Integer { value: 1, dest: 1 });
+    if KINDS[c.kind] == "SorterData" {
+        let sorter = b.alloc_cursor();
+        let end = b.make_label();
+        b.add(Insn::SorterOpen {
+            cursor: sorter,
+            key_info: KeyInfo::new(1),
+        });
+        b.add(Insn::MakeRecord {
+            start: 1,
+            count: 1,
+            dest: 2,
+            affinities: vec![],
+        });
+        b.add(Insn::SorterInsert {
+            cursor: sorter,
+            key: 2,
+        });
+        b.add(Insn::SorterSort {
+            cursor: sorter,
+            target: end,
+        });
+        b.add(insn(c));
+        b.resolve_label(end);
+        b.add(Insn::Halt);
+        if let Ok(mut p) = b.finish(0) {
+            let _ = p.step();
+        }
+        return;
+    }
     if KINDS[c.kind] == "IdxDelete" {
         b.add(Insn::OpenEphemeralIndex {
             cursor: 0,
