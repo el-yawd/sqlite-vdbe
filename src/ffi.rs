@@ -249,8 +249,11 @@ unsafe extern "C" {
     /// Create a new VDBE program without SQL parsing
     pub fn sqlite3_vdbe_create(db: *mut sqlite3) -> *mut Vdbe;
 
-    /// Prepare a VDBE program for execution
+    /// Prepare a VDBE program for execution (also releases the build-time Parse context)
     pub fn sqlite3_vdbe_make_ready(p: *mut Vdbe, nMem: c_int, nCursor: c_int);
+
+    /// Free the build-time Parse context of a program that is not finished
+    pub fn sqlite3_vdbe_release_parse(p: *mut Vdbe);
 
     /// Get the number of opcodes in the program
     pub fn sqlite3_vdbe_op_count(p: *mut Vdbe) -> c_int;
