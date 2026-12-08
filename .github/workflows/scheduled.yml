@@ -21,7 +21,7 @@ jobs:
       EPHYRA_BUDGET_MS: "60000"
       EPHYRA_FAILURES: "5"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --test 'ephyra_*'
@@ -32,6 +32,6 @@ jobs:
     name: SQLite opcode drift
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: curl -fsSL https://sqlite.org/opcode.html -o "$RUNNER_TEMP/opcode.html"
       - run: python3 scripts/check_opcodes.py "$RUNNER_TEMP/opcode.html"
