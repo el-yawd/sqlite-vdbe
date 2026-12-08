@@ -20,28 +20,22 @@ fn main() -> sqlite_vdbe::Result<()> {
     let r3 = builder.alloc_register(); // Will hold result (2)
 
     // Build the program with comments (like SQLite's EXPLAIN output)
-    builder.add_with_comment(
-        Insn::Integer { value: 1, dest: r1 },
-        &format!("r[{}]=1", r1),
-    );
-    builder.add_with_comment(
-        Insn::Integer { value: 1, dest: r2 },
-        &format!("r[{}]=1", r2),
-    );
+    builder.add_with_comment(Insn::Integer { value: 1, dest: r1 }, &format!("{r1}=1"));
+    builder.add_with_comment(Insn::Integer { value: 1, dest: r2 }, &format!("{r2}=1"));
     builder.add_with_comment(
         Insn::Add {
             lhs: r1,
             rhs: r2,
             dest: r3,
         },
-        &format!("r[{}]=r[{}]+r[{}]", r3, r1, r2),
+        &format!("{r3}={r1}+{r2}"),
     );
     builder.add_with_comment(
         Insn::ResultRow {
             start: r3,
             count: 1,
         },
-        &format!("output=r[{}]", r3),
+        &format!("output={r3}"),
     );
     builder.add(Insn::Halt);
 

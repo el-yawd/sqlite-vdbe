@@ -43,199 +43,393 @@ use crate::key_info::{Collation, KeyInfo};
 #[allow(non_camel_case_types)]
 #[non_exhaustive]
 pub enum RawOpcode {
+    /// `OP_Savepoint` (0)
     Savepoint = 0,
+    /// `OP_AutoCommit` (1)
     AutoCommit = 1,
+    /// `OP_Transaction` (2)
     Transaction = 2,
+    /// `OP_Checkpoint` (3)
     Checkpoint = 3,
+    /// `OP_JournalMode` (4)
     JournalMode = 4,
+    /// `OP_Vacuum` (5)
     Vacuum = 5,
+    /// `OP_VFilter` (6)
     VFilter = 6,
+    /// `OP_VUpdate` (7)
     VUpdate = 7,
+    /// `OP_Init` (8)
     Init = 8,
+    /// `OP_Goto` (9)
     Goto = 9,
+    /// `OP_Gosub` (10)
     Gosub = 10,
+    /// `OP_InitCoroutine` (11)
     InitCoroutine = 11,
+    /// `OP_Yield` (12)
     Yield = 12,
+    /// `OP_MustBeInt` (13)
     MustBeInt = 13,
+    /// `OP_Jump` (14)
     Jump = 14,
+    /// `OP_Once` (15)
     Once = 15,
+    /// `OP_If` (16)
     If = 16,
+    /// `OP_IfNot` (17)
     IfNot = 17,
+    /// `OP_IsType` (18)
     IsType = 18,
+    /// `OP_Not` (19)
     Not = 19,
+    /// `OP_IfNullRow` (20)
     IfNullRow = 20,
+    /// `OP_SeekLT` (21)
     SeekLT = 21,
+    /// `OP_SeekLE` (22)
     SeekLE = 22,
+    /// `OP_SeekGE` (23)
     SeekGE = 23,
+    /// `OP_SeekGT` (24)
     SeekGT = 24,
+    /// `OP_IfNoHope` (25)
     IfNoHope = 25,
+    /// `OP_NoConflict` (26)
     NoConflict = 26,
+    /// `OP_NotFound` (27)
     NotFound = 27,
+    /// `OP_Found` (28)
     Found = 28,
+    /// `OP_SeekRowid` (29)
     SeekRowid = 29,
+    /// `OP_NotExists` (30)
     NotExists = 30,
+    /// `OP_Last` (31)
     Last = 31,
+    /// `OP_IfSizeBetween` (32)
     IfSizeBetween = 32,
+    /// `OP_SorterSort` (33)
     SorterSort = 33,
+    /// `OP_Sort` (34)
     Sort = 34,
+    /// `OP_Rewind` (35)
     Rewind = 35,
+    /// `OP_IfEmpty` (36)
     IfEmpty = 36,
+    /// `OP_SorterNext` (37)
     SorterNext = 37,
+    /// `OP_Prev` (38)
     Prev = 38,
+    /// `OP_Next` (39)
     Next = 39,
+    /// `OP_IdxLE` (40)
     IdxLE = 40,
+    /// `OP_IdxGT` (41)
     IdxGT = 41,
+    /// `OP_IdxLT` (42)
     IdxLT = 42,
+    /// `OP_Or` (43)
     Or = 43,
+    /// `OP_And` (44)
     And = 44,
+    /// `OP_IdxGE` (45)
     IdxGE = 45,
+    /// `OP_IFindKey` (46)
     IFindKey = 46,
+    /// `OP_RowSetRead` (47)
     RowSetRead = 47,
+    /// `OP_RowSetTest` (48)
     RowSetTest = 48,
+    /// `OP_Program` (49)
     Program = 49,
+    /// `OP_FkIfZero` (50)
     FkIfZero = 50,
+    /// `OP_IsNull` (51)
     IsNull = 51,
+    /// `OP_NotNull` (52)
     NotNull = 52,
+    /// `OP_Ne` (53)
     Ne = 53,
+    /// `OP_Eq` (54)
     Eq = 54,
+    /// `OP_Gt` (55)
     Gt = 55,
+    /// `OP_Le` (56)
     Le = 56,
+    /// `OP_Lt` (57)
     Lt = 57,
+    /// `OP_Ge` (58)
     Ge = 58,
+    /// `OP_ElseEq` (59)
     ElseEq = 59,
+    /// `OP_IfPos` (60)
     IfPos = 60,
+    /// `OP_IfNotZero` (61)
     IfNotZero = 61,
+    /// `OP_DecrJumpZero` (62)
     DecrJumpZero = 62,
+    /// `OP_IncrVacuum` (63)
     IncrVacuum = 63,
+    /// `OP_VNext` (64)
     VNext = 64,
+    /// `OP_Filter` (65)
     Filter = 65,
+    /// `OP_PureFunc` (66)
     PureFunc = 66,
+    /// `OP_Function` (67)
     Function = 67,
+    /// `OP_Return` (68)
     Return = 68,
+    /// `OP_EndCoroutine` (69)
     EndCoroutine = 69,
+    /// `OP_HaltIfNull` (70)
     HaltIfNull = 70,
+    /// `OP_Halt` (71)
     Halt = 71,
+    /// `OP_Integer` (72)
     Integer = 72,
+    /// `OP_Int64` (73)
     Int64 = 73,
+    /// `OP_String` (74)
     String = 74,
+    /// `OP_BeginSubrtn` (75)
     BeginSubrtn = 75,
+    /// `OP_Null` (76)
     Null = 76,
+    /// `OP_SoftNull` (77)
     SoftNull = 77,
+    /// `OP_Blob` (78)
     Blob = 78,
+    /// `OP_Variable` (79)
     Variable = 79,
+    /// `OP_Move` (80)
     Move = 80,
+    /// `OP_Copy` (81)
     Copy = 81,
+    /// `OP_SCopy` (82)
     SCopy = 82,
+    /// `OP_IntCopy` (83)
     IntCopy = 83,
+    /// `OP_FkCheck` (84)
     FkCheck = 84,
+    /// `OP_ResultRow` (85)
     ResultRow = 85,
+    /// `OP_CollSeq` (86)
     CollSeq = 86,
+    /// `OP_AddImm` (87)
     AddImm = 87,
+    /// `OP_RealAffinity` (88)
     RealAffinity = 88,
+    /// `OP_Cast` (89)
     Cast = 89,
+    /// `OP_Permutation` (90)
     Permutation = 90,
+    /// `OP_Compare` (91)
     Compare = 91,
+    /// `OP_IsTrue` (92)
     IsTrue = 92,
+    /// `OP_ZeroOrNull` (93)
     ZeroOrNull = 93,
+    /// `OP_Offset` (94)
     Offset = 94,
+    /// `OP_Column` (95)
     Column = 95,
+    /// `OP_TypeCheck` (96)
     TypeCheck = 96,
+    /// `OP_Affinity` (97)
     Affinity = 97,
+    /// `OP_MakeRecord` (98)
     MakeRecord = 98,
+    /// `OP_Count` (99)
     Count = 99,
+    /// `OP_ReadCookie` (100)
     ReadCookie = 100,
+    /// `OP_SetCookie` (101)
     SetCookie = 101,
+    /// `OP_ReopenIdx` (102)
     ReopenIdx = 102,
+    /// `OP_BitAnd` (103)
     BitAnd = 103,
+    /// `OP_BitOr` (104)
     BitOr = 104,
+    /// `OP_ShiftLeft` (105)
     ShiftLeft = 105,
+    /// `OP_ShiftRight` (106)
     ShiftRight = 106,
+    /// `OP_Add` (107)
     Add = 107,
+    /// `OP_Subtract` (108)
     Subtract = 108,
+    /// `OP_Multiply` (109)
     Multiply = 109,
+    /// `OP_Divide` (110)
     Divide = 110,
+    /// `OP_Remainder` (111)
     Remainder = 111,
+    /// `OP_Concat` (112)
     Concat = 112,
+    /// `OP_OpenRead` (113)
     OpenRead = 113,
+    /// `OP_OpenWrite` (114)
     OpenWrite = 114,
+    /// `OP_BitNot` (115)
     BitNot = 115,
+    /// `OP_OpenDup` (116)
     OpenDup = 116,
+    /// `OP_OpenAutoindex` (117)
     OpenAutoindex = 117,
+    /// `OP_String8` (118)
     String8 = 118,
+    /// `OP_OpenEphemeral` (119)
     OpenEphemeral = 119,
+    /// `OP_SorterOpen` (120)
     SorterOpen = 120,
+    /// `OP_SequenceTest` (121)
     SequenceTest = 121,
+    /// `OP_OpenPseudo` (122)
     OpenPseudo = 122,
+    /// `OP_Close` (123)
     Close = 123,
+    /// `OP_ColumnsUsed` (124)
     ColumnsUsed = 124,
+    /// `OP_SeekScan` (125)
     SeekScan = 125,
+    /// `OP_SeekHit` (126)
     SeekHit = 126,
+    /// `OP_Sequence` (127)
     Sequence = 127,
+    /// `OP_NewRowid` (128)
     NewRowid = 128,
+    /// `OP_Insert` (129)
     Insert = 129,
+    /// `OP_RowCell` (130)
     RowCell = 130,
+    /// `OP_Delete` (131)
     Delete = 131,
+    /// `OP_ResetCount` (132)
     ResetCount = 132,
+    /// `OP_SorterCompare` (133)
     SorterCompare = 133,
+    /// `OP_SorterData` (134)
     SorterData = 134,
+    /// `OP_RowData` (135)
     RowData = 135,
+    /// `OP_Rowid` (136)
     Rowid = 136,
+    /// `OP_Stale` (137)
     Stale = 137,
+    /// `OP_NullRow` (138)
     NullRow = 138,
+    /// `OP_SeekEnd` (139)
     SeekEnd = 139,
+    /// `OP_IdxInsert` (140)
     IdxInsert = 140,
+    /// `OP_SorterInsert` (141)
     SorterInsert = 141,
+    /// `OP_IdxDelete` (142)
     IdxDelete = 142,
+    /// `OP_DeferredSeek` (143)
     DeferredSeek = 143,
+    /// `OP_IdxRowid` (144)
     IdxRowid = 144,
+    /// `OP_FinishSeek` (145)
     FinishSeek = 145,
+    /// `OP_Destroy` (146)
     Destroy = 146,
+    /// `OP_DbLock` (147)
     DbLock = 147,
+    /// `OP_NoWriter` (148)
     NoWriter = 148,
+    /// `OP_Clear` (149)
     Clear = 149,
+    /// `OP_ResetSorter` (150)
     ResetSorter = 150,
+    /// `OP_CreateBtree` (151)
     CreateBtree = 151,
+    /// `OP_SqlExec` (152)
     SqlExec = 152,
+    /// `OP_ParseSchema` (153)
     ParseSchema = 153,
+    /// `OP_Real` (154)
     Real = 154,
+    /// `OP_LoadAnalysis` (155)
     LoadAnalysis = 155,
+    /// `OP_DropTable` (156)
     DropTable = 156,
+    /// `OP_DropIndex` (157)
     DropIndex = 157,
+    /// `OP_DropTrigger` (158)
     DropTrigger = 158,
+    /// `OP_IntegrityCk` (159)
     IntegrityCk = 159,
+    /// `OP_RowSetAdd` (160)
     RowSetAdd = 160,
+    /// `OP_Param` (161)
     Param = 161,
+    /// `OP_FkCounter` (162)
     FkCounter = 162,
+    /// `OP_MemMax` (163)
     MemMax = 163,
+    /// `OP_OffsetLimit` (164)
     OffsetLimit = 164,
+    /// `OP_AggInverse` (165)
     AggInverse = 165,
+    /// `OP_AggStep` (166)
     AggStep = 166,
+    /// `OP_AggStep1` (167)
     AggStep1 = 167,
+    /// `OP_AggValue` (168)
     AggValue = 168,
+    /// `OP_AggFinal` (169)
     AggFinal = 169,
+    /// `OP_Expire` (170)
     Expire = 170,
+    /// `OP_CursorLock` (171)
     CursorLock = 171,
+    /// `OP_CursorUnlock` (172)
     CursorUnlock = 172,
+    /// `OP_TableLock` (173)
     TableLock = 173,
+    /// `OP_VBegin` (174)
     VBegin = 174,
+    /// `OP_VCreate` (175)
     VCreate = 175,
+    /// `OP_VDestroy` (176)
     VDestroy = 176,
+    /// `OP_VOpen` (177)
     VOpen = 177,
+    /// `OP_VCheck` (178)
     VCheck = 178,
+    /// `OP_VInitIn` (179)
     VInitIn = 179,
+    /// `OP_VColumn` (180)
     VColumn = 180,
+    /// `OP_VRename` (181)
     VRename = 181,
+    /// `OP_Pagecount` (182)
     Pagecount = 182,
+    /// `OP_MaxPgcnt` (183)
     MaxPgcnt = 183,
+    /// `OP_ClrSubtype` (184)
     ClrSubtype = 184,
+    /// `OP_GetSubtype` (185)
     GetSubtype = 185,
+    /// `OP_SetSubtype` (186)
     SetSubtype = 186,
+    /// `OP_FilterAdd` (187)
     FilterAdd = 187,
+    /// `OP_Trace` (188)
     Trace = 188,
+    /// `OP_CursorHint` (189)
     CursorHint = 189,
+    /// `OP_ReleaseReg` (190)
     ReleaseReg = 190,
+    /// `OP_Noop` (191)
     Noop = 191,
+    /// `OP_Explain` (192)
     Explain = 192,
+    /// `OP_Abortable` (193)
     Abortable = 193,
 }
 
@@ -513,21 +707,49 @@ pub enum Insn {
     // =========================================================================
     /// Take the bit-wise AND of the values in register P1 and P2 and store the
     /// result in register P3. If either input is NULL, the result is NULL.
-    BitAnd { lhs: Reg, rhs: Reg, dest: Reg },
+    BitAnd {
+        /// Left operand
+        lhs: Reg,
+        /// Right operand
+        rhs: Reg,
+        /// Destination register
+        dest: Reg,
+    },
 
     /// Take the bit-wise OR of the values in register P1 and P2 and store the
     /// result in register P3. If either input is NULL, the result is NULL.
-    BitOr { lhs: Reg, rhs: Reg, dest: Reg },
+    BitOr {
+        /// Left operand
+        lhs: Reg,
+        /// Right operand
+        rhs: Reg,
+        /// Destination register
+        dest: Reg,
+    },
 
     /// Shift the integer value in register P2 to the left by the number of bits
     /// specified by the integer in register P1. Store the result in register
     /// P3. If either input is NULL, the result is NULL.
-    ShiftLeft { lhs: Reg, rhs: Reg, dest: Reg },
+    ShiftLeft {
+        /// Left operand
+        lhs: Reg,
+        /// Right operand
+        rhs: Reg,
+        /// Destination register
+        dest: Reg,
+    },
 
     /// Shift the integer value in register P2 to the right by the number of
     /// bits specified by the integer in register P1. Store the result in
     /// register P3. If either input is NULL, the result is NULL.
-    ShiftRight { lhs: Reg, rhs: Reg, dest: Reg },
+    ShiftRight {
+        /// Left operand
+        lhs: Reg,
+        /// Right operand
+        rhs: Reg,
+        /// Destination register
+        dest: Reg,
+    },
 
     /// Interpret the content of register P1 as an integer. Store the
     /// ones-complement of the P1 value into register P2. If P1 holds a NULL
@@ -1185,6 +1407,10 @@ pub enum Insn {
 
     /// Close a cursor previously opened as P1. If P1 is not currently open,
     /// this instruction is a no-op.
+    ///
+    /// After this, the cursor must be opened again before anything reads it
+    /// (`Column`, `Next`, `Rowid`, ...): SQLite dereferences a closed cursor
+    /// unchecked, and `finish` cannot see which runs first.
     Close {
         /// Cursor number to close
         cursor: Cursor,
@@ -1773,6 +1999,10 @@ pub enum Insn {
     /// the accumulator (for sliding window frames; `AggValue` reads the
     /// current value). Only aggregates usable as window functions have one
     /// (`sum`, `total`, `avg`, `count`, `group_concat`, ...).
+    ///
+    /// Only remove rows an earlier `AggStep` added, oldest first, as a window
+    /// frame does: some aggregates (`group_concat`) corrupt their state
+    /// otherwise, and SQLite checks this only in debug builds.
     AggInverse {
         /// Function name, any case
         name: String,

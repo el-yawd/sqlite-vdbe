@@ -1,124 +1,81 @@
 # sqlite-vdbe
 
-Low-level access to SQLite's VDBE (Virtual Database Engine) bytecode.
+[![crates.io](https://img.shields.io/crates/v/sqlite_vdbe.svg)](https://crates.io/crates/sqlite_vdbe)
+[![docs.rs](https://docs.rs/sqlite_vdbe/badge.svg)](https://docs.rs/sqlite_vdbe)
+[![CI](https://github.com/el-yawd/sqlite-vdbe/actions/workflows/ci.yml/badge.svg)](https://github.com/el-yawd/sqlite-vdbe/actions/workflows/ci.yml)
 
-This crate allows you to create and execute VDBE programs directly, bypassing SQL parsing. This is useful for:
+Build and run SQLite bytecode programs directly, without SQL.
 
-- Building custom query engines on top of SQLite's storage
-- Testing VDBE behavior
-- Learning how SQLite works internally
-- Implementing specialized database operations
-
-## Installation
-
-Add this to your `Cargo.toml`:
+SQLite compiles every SQL statement into a program for its virtual machine,
+the VDBE, and runs that. This crate lets you write those programs yourself:
+for a language or query engine that compiles to SQLite bytecode, for testing
+the VDBE, or for learning how SQLite works. SQLite 3.55.0 is bundled.
 
 ```toml
 [dependencies]
-sqlite-vdbe = "0.0.3"
+sqlite_vdbe = "0.1"
 ```
 
-SQLite 3.55.0 is bundled and compiled automatically during build.
-
-## Quick Start
+## Example
 
 ```rust
 use sqlite_vdbe::{Connection, Insn, StepResult};
 
 fn main() -> sqlite_vdbe::Result<()> {
-    // Open an in-memory database
     let mut conn = Connection::open_in_memory()?;
+    let mut b = conn.new_program()?;
 
-    // Create a VDBE program that computes 10 + 32
-    let mut builder = conn.new_program()?;
+    // Count down from 3, returning one row per step.
+    let n = b.alloc_register();
+    b.add(Insn::Integer { value: 3, dest: n });
+    let top = b.label_here();
+    let done = b.make_label();
+    b.add(Insn::IfNot { src: n, target: done, jump_if_null: true });
+    b.add(Insn::ResultRow { start: n, count: 1 });
+    b.add(Insn::AddImm { dest: n, value: -1 });
+    b.add(Insn::Goto { target: top });
+    b.resolve_label(done);
+    b.add(Insn::Halt);
 
-    // Allocate registers
-    let r1 = builder.alloc_register();
-    let r2 = builder.alloc_register();
-    let r3 = builder.alloc_register();
-
-    // Build the program with named instruction fields
-    builder.add(Insn::Integer { value: 10, dest: r1 });
-    builder.add(Insn::Integer { value: 32, dest: r2 });
-    builder.add(Insn::Add { lhs: r1, rhs: r2, dest: r3 });
-    builder.add(Insn::ResultRow { start: r3, count: 1 });
-    builder.add(Insn::Halt);
-
-    // Execute
-    let mut program = builder.finish(1)?;
-
-    match program.step()? {
-        StepResult::Row => {
-            println!("Result: {}", program.column_int(0)); // Prints: Result: 42
-        }
-        StepResult::Done => unreachable!(),
+    let mut program = b.finish(1)?;
+    while program.step()? == StepResult::Row {
+        println!("{}", program.column_int(0)); // 3, 2, 1
     }
-
     Ok(())
 }
 ```
 
-## API Overview
+More in [`examples/`](examples): reading a table created with SQL, sorting
+with a collation, and printing a program as SQLite's `EXPLAIN` does.
 
-### Instructions
+## What you get
 
-The `Insn` enum provides a type-safe way to build VDBE programs:
+- **Every VDBE instruction** as a variant of `Insn`, with named fields:
+  arithmetic, comparisons with affinity, tables and indexes, sorters, SQL
+  functions and aggregates, coroutines, bloom filters, and more.
+- **Typed handles.** Registers (`Reg`), cursors (`Cursor`) and jump targets
+  (`Label`) come from the builder, so they cannot be mixed up.
+- **Checks before running.** The VDBE trusts its program: a wrong operand
+  is a crash, not an error. `ProgramBuilder::finish` rejects the mistakes
+  SQLite would act on unchecked, such as an unallocated register, a column
+  past the cursor's columns, or an unknown function.
+- **SQL too.** `Connection::prepare` runs ordinary SQL, which is handy for
+  setting up tables or checking a program against the SQL it implements.
 
-```rust
-use sqlite_vdbe::Insn;
-
-// Load constants
-Insn::Integer { value: 42, dest: r1 }
-Insn::Null { dest: r2, count: 1 }
-
-// Arithmetic
-Insn::Add { lhs: r1, rhs: r2, dest: r3 }
-Insn::Subtract { lhs: r1, rhs: r2, dest: r3 }
-Insn::Multiply { lhs: r1, rhs: r2, dest: r3 }
-
-// Control flow
-Insn::Goto { target: addr }
-Insn::If { src: r1, target: addr, jump_if_null: false }
-Insn::Halt
-
-// Results
-Insn::ResultRow { start: r1, count: 3 }
-
-// Comparisons
-Insn::Eq { lhs: r1, rhs: r2, target: addr, flags: CmpFlags::default() }
-// Like SQL's `<`: numeric affinity, and jump if either operand is NULL
-Insn::Lt {
-    lhs: r1,
-    rhs: r2,
-    target: addr,
-    flags: CmpFlags::new().with_affinity(Affinity::Numeric).jump_if_null(),
-}
-```
-
-### Jumps
-
-Jump targets are labels: `make_label()` for a forward jump (fixed later with
-`resolve_label`), `label_here()` for a backward one:
-
-```rust
-let skip = builder.make_label();
-builder.add(Insn::Goto { target: skip });
-builder.add(Insn::Integer { value: 999, dest: r1 }); // Skipped
-builder.resolve_label(skip);
-builder.add(Insn::Integer { value: 42, dest: r1 });  // Executed
-```
-
-## Thread Safety
-
-This crate compiles SQLite in multi-thread mode (`SQLITE_THREADSAFE=2`): separate connections on separate threads are safe. All types are `!Send` and `!Sync`, so each connection stays on the thread that opened it. Use one connection per thread.
-
-## Features
-
-- `bundled` (default): Compiles the bundled SQLite 3.55.0 amalgamation
+The crate is tested against SQLite itself: property tests compare built
+programs with the equivalent SQL, or with a model, over many generated
+cases.
 
 ## Requirements
 
-- A C compiler (cc)
+- Rust 1.93 or newer.
+- A C compiler, to build the bundled SQLite.
+
+## Thread safety
+
+SQLite is compiled in multi-thread mode: connections on different threads are
+independent. `Connection`, `ProgramBuilder` and `Program` are neither `Send`
+nor `Sync`, so each stays on the thread that created it.
 
 ## Contributing
 

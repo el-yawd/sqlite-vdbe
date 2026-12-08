@@ -31,6 +31,9 @@ SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
   `SeekScan` without a `SeekGE`, a register or cursor the builder did not
   allocate, a `Move` of 0 or overlapping registers, ...).
 - `Program::instructions` lists the program as SQLite's `EXPLAIN` does.
+- Documentation for every public item (`missing_docs` is enforced), a
+  rewritten crate overview (the program model, what `finish` checks), and
+  examples `read_table` and `sort`.
 - Typed handles `Reg`, `Cursor` and `Label`, made only by a builder
   (`alloc_register(s)`, `alloc_cursor`, `make_label`, and the new
   `label_here`); `Reg + n` addresses a run of registers.

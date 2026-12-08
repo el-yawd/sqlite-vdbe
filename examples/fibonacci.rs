@@ -12,7 +12,7 @@ fn main() -> sqlite_vdbe::Result<()> {
     let r_tmp = builder.alloc_register(); // temp for swap
     let r_count = builder.alloc_register(); // iteration counter
 
-    // Initialize: a=0, b=1, count=10
+    // Initialize: a=0, b=1, count=9 (IfNotZero jumps back 9 times: 10 rows)
     builder.add(Insn::Integer {
         value: 0,
         dest: r_a,
@@ -22,12 +22,12 @@ fn main() -> sqlite_vdbe::Result<()> {
         dest: r_b,
     });
     builder.add(Insn::Integer {
-        value: 10,
+        value: 9,
         dest: r_count,
     });
 
     // Loop start - output current value
-    let loop_start = builder.current_addr();
+    let loop_start = builder.label_here();
     builder.add(Insn::ResultRow {
         start: r_a,
         count: 1,
@@ -55,7 +55,7 @@ fn main() -> sqlite_vdbe::Result<()> {
     // Decrement counter and loop if not zero
     builder.add(Insn::IfNotZero {
         src: r_count,
-        target: loop_start.into(),
+        target: loop_start,
     });
 
     builder.add(Insn::Halt);

@@ -91,3 +91,52 @@ fn c_helpers_run_a_program() {
     let conn = crate::Connection::open_in_memory().unwrap();
     assert_eq!(unsafe { ffi::sqlite3_vdbe_test_simple(conn.raw_ptr()) }, 42);
 }
+
+#[test]
+fn result_codes_match_sqlite() {
+    use crate::codes::*;
+    let pairs = [
+        (SQLITE_OK, ffi::SQLITE_OK),
+        (SQLITE_ERROR, ffi::SQLITE_ERROR),
+        (SQLITE_INTERNAL, ffi::SQLITE_INTERNAL),
+        (SQLITE_PERM, ffi::SQLITE_PERM),
+        (SQLITE_ABORT, ffi::SQLITE_ABORT),
+        (SQLITE_BUSY, ffi::SQLITE_BUSY),
+        (SQLITE_LOCKED, ffi::SQLITE_LOCKED),
+        (SQLITE_NOMEM, ffi::SQLITE_NOMEM),
+        (SQLITE_READONLY, ffi::SQLITE_READONLY),
+        (SQLITE_INTERRUPT, ffi::SQLITE_INTERRUPT),
+        (SQLITE_IOERR, ffi::SQLITE_IOERR),
+        (SQLITE_CORRUPT, ffi::SQLITE_CORRUPT),
+        (SQLITE_NOTFOUND, ffi::SQLITE_NOTFOUND),
+        (SQLITE_FULL, ffi::SQLITE_FULL),
+        (SQLITE_CANTOPEN, ffi::SQLITE_CANTOPEN),
+        (SQLITE_PROTOCOL, ffi::SQLITE_PROTOCOL),
+        (SQLITE_EMPTY, ffi::SQLITE_EMPTY),
+        (SQLITE_SCHEMA, ffi::SQLITE_SCHEMA),
+        (SQLITE_TOOBIG, ffi::SQLITE_TOOBIG),
+        (SQLITE_CONSTRAINT, ffi::SQLITE_CONSTRAINT),
+        (SQLITE_MISMATCH, ffi::SQLITE_MISMATCH),
+        (SQLITE_MISUSE, ffi::SQLITE_MISUSE),
+        (SQLITE_NOLFS, ffi::SQLITE_NOLFS),
+        (SQLITE_AUTH, ffi::SQLITE_AUTH),
+        (SQLITE_FORMAT, ffi::SQLITE_FORMAT),
+        (SQLITE_RANGE, ffi::SQLITE_RANGE),
+        (SQLITE_NOTADB, ffi::SQLITE_NOTADB),
+    ];
+    for (ours, sqlite) in pairs {
+        assert_eq!(ours, sqlite);
+    }
+    // And the compiled SQLite agrees with the header values.
+    let conn = crate::Connection::open_in_memory().unwrap();
+    let mut s = conn.prepare("SELECT * FROM no_such_table");
+    assert!(matches!(
+        s,
+        Err(crate::Error::Sqlite {
+            code: SQLITE_ERROR,
+            ..
+        })
+    ));
+    s = conn.prepare("SELECT 1");
+    assert!(s.is_ok());
+}
