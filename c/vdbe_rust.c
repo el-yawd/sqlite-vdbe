@@ -60,11 +60,13 @@ SQLITE_API void sqlite3_vdbe_release_parse(Vdbe *p){
 **
 ** nMem = number of memory registers needed (pass the highest register + 1)
 ** nCursor = number of cursors needed
+** nVar = number of parameters (the highest OP_Variable P1), which sizes
+**        the array sqlite3_bind_*() writes to and OP_Variable reads from
 **
 ** This must be called after all opcodes have been added and before
 ** sqlite3_step() is called.
 */
-SQLITE_API void sqlite3_vdbe_make_ready(Vdbe *p, int nMem, int nCursor){
+SQLITE_API void sqlite3_vdbe_make_ready(Vdbe *p, int nMem, int nCursor, int nVar){
   Parse *pParse;
 
   if( p==0 || p->pParse==0 ) return;
@@ -72,6 +74,7 @@ SQLITE_API void sqlite3_vdbe_make_ready(Vdbe *p, int nMem, int nCursor){
   pParse = p->pParse;
   pParse->nMem = nMem;
   pParse->nTab = nCursor;
+  pParse->nVar = nVar;
   pParse->nMaxArg = 0;
 
   sqlite3VdbeMakeReady(p, pParse);
@@ -272,7 +275,7 @@ SQLITE_API int sqlite3_vdbe_test_simple(sqlite3 *db){
 
   /* Prepare for execution */
   sqlite3VdbeSetNumCols(p, 1);
-  sqlite3_vdbe_make_ready(p, 2, 0);  /* 2 registers (0 reserved, 1 used), 0 cursors */
+  sqlite3_vdbe_make_ready(p, 2, 0, 0);  /* 2 registers (0 reserved, 1 used), 0 cursors, 0 parameters */
 
   /* Step through */
   rc = sqlite3_step((sqlite3_stmt*)p);

@@ -497,6 +497,31 @@ impl ProgramBuilder {
         unsafe { ffi::sqlite3_vdbe_op_count(self.raw) }
     }
 
+    /// The highest parameter number any `Variable` reads, or 0. Scans
+    /// SQLite's opcode array, so ops added with `add_op*` count too.
+    fn max_variable_param(&self) -> i32 {
+        let n_ops = unsafe { ffi::sqlite3_vdbe_op_count(self.raw) };
+        let mut max = 0;
+        for addr in 0..n_ops {
+            let (mut opcode, mut p1, mut p2, mut p3, mut p5) = (0, 0, 0, 0, 0);
+            let rc = unsafe {
+                ffi::sqlite3_vdbe_op_operands(
+                    self.raw,
+                    addr,
+                    &mut opcode,
+                    &mut p1,
+                    &mut p2,
+                    &mut p3,
+                    &mut p5,
+                )
+            };
+            if rc == ffi::SQLITE_OK && opcode == RawOpcode::Variable as i32 {
+                max = max.max(p1);
+            }
+        }
+        max
+    }
+
     /// Finish building the program and prepare for execution
     ///
     /// # Arguments
@@ -540,8 +565,16 @@ impl ProgramBuilder {
             // Set the number of result columns
             ffi::sqlite3VdbeSetNumCols(self.raw, num_columns as i32);
 
-            // Prepare the program for execution
-            ffi::sqlite3_vdbe_make_ready(self.raw, self.next_register, self.next_cursor);
+            // Prepare the program for execution. SQLite sizes the parameter
+            // array (what `bind` writes and `Variable` reads) from the highest
+            // `Variable` P1, as its parser does from the highest `?N`.
+            let num_params = self.max_variable_param();
+            ffi::sqlite3_vdbe_make_ready(
+                self.raw,
+                self.next_register,
+                self.next_cursor,
+                num_params,
+            );
         }
 
         // The listing is built from SQLite's own opcode array, which includes
@@ -821,7 +854,11 @@ impl Program {
 
     /// Bind a value to the 1-based SQL parameter `idx` (`?1`, `?2`, ...)
     ///
-    /// Only meaningful for statements created with [`crate::Connection::prepare`].
+    /// In a built program, parameter `idx` is what `Insn::Variable { param:
+    /// idx, .. }` reads, and the program has as many parameters as the
+    /// highest such `param`; binding past that returns SQLITE_RANGE. A
+    /// parameter never bound reads NULL, and bindings are kept across
+    /// [`reset`](Program::reset).
     pub fn bind(&mut self, idx: i32, value: &Value) -> Result<()> {
         let stmt = self.raw as *mut ffi::sqlite3_stmt;
         let rc = unsafe {
