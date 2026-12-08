@@ -209,12 +209,10 @@ enum Expr {
 }
 
 /// A leaf for the SQL-oracle properties: no NaN (SQLite has no NaN; it binds
-/// as NULL) and no NUL in text (`String8` can't load one yet; it loads NULL,
-/// see `loaded_values_round_trip`). Both are covered by the round trips.
+/// as NULL, and `loaded_values_round_trip` covers it).
 fn sql_lit(g: &mut Source) -> Lit {
     match g.draw(&ephyra::any::<Lit>()) {
         Lit::Real(r) if r.is_nan() => Lit::Real(0.0),
-        Lit::Text(t) if t.contains('\0') => Lit::Text(t.replace('\0', "")),
         l => l,
     }
 }
@@ -556,10 +554,7 @@ fn comparisons_match_sql(
     );
 }
 
-// Fails until String8 can load text with a NUL: it loads NULL instead,
-// because the P4 string is dropped when it isn't a valid C string.
 #[ephyra::test(tests = 3000)]
-#[ignore = "bug: String8 with a NUL byte loads NULL"]
 fn loaded_values_round_trip(l: Lit) {
     let mut conn = Connection::open_in_memory().unwrap();
     let mut b = conn.new_program().unwrap();
@@ -584,10 +579,7 @@ enum Bound {
     Blob(#[ephyra(gen = gens::vec(gens::int(0u8..=255)).len(0..=16))] Vec<u8>),
 }
 
-// Fails until column_value reads a zero-length BLOB as an empty blob:
-// sqlite3_column_blob returns a NULL pointer for it, which becomes Value::Null.
 #[ephyra::test(tests = 3000)]
-#[ignore = "bug: an empty blob reads back as NULL"]
 fn bound_values_round_trip(v: Bound) {
     let value = match &v {
         Bound::Lit(l) => l.value(),
