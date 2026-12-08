@@ -63,6 +63,10 @@ fn insn(c: &Case) -> Insn {
     let [a, b, d] = c.regs;
     let n = c.count;
     match KINDS[c.kind] {
+        "Variable" => Insn::Variable {
+            param: [0, -1, 32767, 40000, 65536][a as usize % 5],
+            dest: d,
+        },
         "Affinity" => Insn::Affinity {
             start: a,
             affinities: vec![Affinity::Text; n as usize],
@@ -79,10 +83,6 @@ fn insn(c: &Case) -> Insn {
             lhs: a,
             rhs: b,
             key_info: KeyInfo::new(n as usize),
-        },
-        "Variable" => Insn::Variable {
-            param: [0, -1, 32767, 40000, 65536][a as usize % 5],
-            dest: d,
         },
         // On a sorted sorter at cursor 1, with cursor 0 never opened.
         "SorterData" => Insn::SorterData {
