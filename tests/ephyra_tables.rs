@@ -168,6 +168,7 @@ fn open_write_writes_sql_rows(t: Table) {
             start: vals,
             count: n,
             dest: rec,
+            affinities: vec![],
         });
         b.add(Insn::NewRowid {
             cursor,
