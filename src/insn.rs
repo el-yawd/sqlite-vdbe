@@ -1054,6 +1054,10 @@ pub enum Insn {
         root_page: i32,
         /// Database index (0=main, 1=temp)
         db_num: i32,
+        /// Number of columns `Column` may read (P4): at least one more than
+        /// the highest column read. SQLite sizes the cursor from it, and a
+        /// `Column` past it writes out of bounds.
+        num_columns: i32,
     },
 
     /// Open a read/write cursor named P1 on the table or index whose root page
@@ -1087,6 +1091,10 @@ pub enum Insn {
         root_page: i32,
         /// Database index (0=main, 1=temp)
         db_num: i32,
+        /// Number of columns `Column` may read (P4): at least one more than
+        /// the highest column read. SQLite sizes the cursor from it, and a
+        /// `Column` past it writes out of bounds.
+        num_columns: i32,
     },
 
     /// Open a new cursor P1 to a transient table. The cursor is always opened
@@ -3349,11 +3357,13 @@ impl Insn {
                 cursor,
                 root_page,
                 db_num,
+                ..
             } => (*cursor, *root_page, *db_num, 0),
             Insn::OpenWrite {
                 cursor,
                 root_page,
                 db_num,
+                ..
             } => (*cursor, *root_page, *db_num, 0),
             Insn::OpenEphemeral {
                 cursor,
@@ -3796,6 +3806,9 @@ impl Insn {
             Insn::String8 { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::Blob { value, .. } => Some(InsnP4::Bytes(value.clone())),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
+            Insn::OpenRead { num_columns, .. } | Insn::OpenWrite { num_columns, .. } => {
+                Some(InsnP4::Int((*num_columns).max(0)))
+            }
             Insn::Filter { key_count, .. } | Insn::FilterAdd { key_count, .. } => {
                 Some(InsnP4::Int(*key_count))
             }
