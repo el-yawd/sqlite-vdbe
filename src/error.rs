@@ -27,15 +27,16 @@ pub enum Error {
     CursorOutOfBounds { index: i32, max: i32 },
     /// Invalid opcode
     InvalidOpcode(u8),
-    /// An instruction the crate can't build yet: SQLite needs an object in
-    /// its P4 (a function definition, a KeyInfo, an affinity string) that the
-    /// crate can't supply, and running it without one crashes. Returned by
+    /// A function instruction (`Function`, `AggStep`, ...) names no SQL
+    /// function SQLite can call that way. Returned by
     /// `ProgramBuilder::finish`.
-    Unsupported {
-        /// The instruction's name
-        insn: &'static str,
-        /// What SQLite needs that the crate can't supply
-        needs: &'static str,
+    Function {
+        /// The function name as given
+        name: String,
+        /// The number of arguments as given
+        num_args: i32,
+        /// What is wrong
+        reason: &'static str,
     },
     /// A malformed instruction, such as an `Affinity` with no affinities,
     /// that SQLite would read out of bounds. Returned by
@@ -122,9 +123,14 @@ impl fmt::Display for Error {
                 write!(f, "Cursor {} out of bounds (max: {})", index, max)
             }
             Error::InvalidOpcode(op) => write!(f, "Invalid opcode: {}", op),
-            Error::Unsupported { insn, needs } => {
-                write!(f, "{insn} is not supported yet: it needs {needs} in P4")
-            }
+            Error::Function {
+                name,
+                num_args,
+                reason,
+            } => write!(
+                f,
+                "SQL function {name} with {num_args} arguments: it {reason}"
+            ),
             Error::InvalidInsn { insn, reason } => write!(f, "invalid {insn}: it {reason}"),
         }
     }

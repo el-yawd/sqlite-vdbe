@@ -30,7 +30,7 @@
 //! # Ok::<(), sqlite_vdbe::Error>(())
 //! ```
 
-use crate::key_info::KeyInfo;
+use crate::key_info::{Collation, KeyInfo};
 
 /// Raw opcode values from SQLite's opcodes.h
 ///
@@ -1697,126 +1697,107 @@ pub enum Insn {
     // =========================================================================
     // Aggregation
     // =========================================================================
-    /// Execute the xStep function for an aggregate. The function has P5
-    /// arguments. P4 is a pointer to the FuncDef structure that specifies the
-    /// function. Register P3 is the accumulator.
+    /// Call the aggregate SQL function `name` (as `sum`, `count`,
+    /// `group_concat`) on registers `args..args+num_args`, accumulating into
+    /// register `accum`. Start `accum` as NULL, step once per row, then read
+    /// the result with `AggFinal`. Use one accumulator per aggregate.
     ///
-    /// The P5 arguments are taken from register P2 and its successors.
+    /// Emitted with P2 = `args`, P3 = `accum`, P4 the function's FuncDef,
+    /// P5 = `num_args`. [`finish`] returns [`Error::Function`] if there is no
+    /// such aggregate (see [`Insn::Function`] for what is not callable).
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::Function`]: crate::Error::Function
     AggStep {
-        /// Function definition (P4)
-        func_def: i32,
+        /// Function name, any case
+        name: String,
         /// First argument register
         args: i32,
-        /// Accumulator register
-        accum: i32,
         /// Number of arguments
         num_args: i32,
-    },
-
-    /// P1 is the memory location that is the accumulator for an aggregate or
-    /// window function. Execute the finalizer function for an aggregate and
-    /// store the result in P1.
-    ///
-    /// P2 is the number of arguments that the step function takes and P4 is a
-    /// pointer to the FuncDef for this function. The P2 argument is not used by
-    /// this opcode. It is only there to disambiguate functions that can take
-    /// varying numbers of arguments. The P4 argument is only needed for the
-    /// case where the step function was not previously called.
-    AggFinal {
         /// Accumulator register
         accum: i32,
-        /// Number of arguments (for finalization)
-        num_args: i32,
     },
 
-    /// Execute the xStep (if P1==0) or xInverse (if P1!=0) function for an
-    /// aggregate. The function has P5 arguments. P4 is a pointer to the
-    /// FuncDef structure that specifies the function. Register P3 is the
-    /// accumulator.
-    ///
-    /// The P5 arguments are taken from register P2 and its successors.
-    ///
-    /// This opcode is initially coded as OP_AggStep0. On first evaluation,
-    /// the FuncDef stored in P4 is converted into an sqlite3_context and
-    /// the opcode is changed. In this way, the initialization of the
-    /// sqlite3_context only happens once, instead of on each call to the
-    /// step function.
-    AggStep1 {
-        /// 0 for xStep, non-zero for xInverse
-        is_inverse: i32,
-        /// First argument register
-        args: i32,
-        /// Accumulator register
-        accum: i32,
-        /// Number of arguments
-        num_args: u16,
-    },
-
-    /// Invoke the xValue() function and store the result in register P3.
-    ///
-    /// P2 is the number of arguments that the step function takes and
-    /// P4 is a pointer to the FuncDef for this function. The P2 argument
-    /// is not used by this opcode. It is only there to disambiguate functions
-    /// that can take varying numbers of arguments. The P4 argument is only
-    /// needed for the case where the step function was not previously called.
-    AggValue {
-        /// Number of arguments (unused, for disambiguation)
-        num_args: i32,
-        /// Destination register
-        dest: i32,
-    },
-
-    /// Execute the xInverse function for an aggregate.
-    /// The function has P5 arguments. P4 is a pointer to the
-    /// FuncDef structure that specifies the function. Register P3 is the
-    /// accumulator.
-    ///
-    /// The P5 arguments are taken from register P2 and its successors.
+    /// Like `AggStep`, but call the aggregate's inverse: remove the row from
+    /// the accumulator (for sliding window frames; `AggValue` reads the
+    /// current value). Only aggregates usable as window functions have one
+    /// (`sum`, `total`, `avg`, `count`, `group_concat`, ...).
     AggInverse {
+        /// Function name, any case
+        name: String,
         /// First argument register
         args: i32,
+        /// Number of arguments
+        num_args: i32,
         /// Accumulator register
         accum: i32,
-        /// Number of arguments
-        num_args: u16,
     },
 
-    /// Invoke a user function (P4 is a pointer to an sqlite3_context object that
-    /// contains a pointer to the function to be run) with arguments taken
-    /// from register P2 and successors. The number of arguments is in
-    /// the sqlite3_context object that P4 points to.
-    /// The result of the function is stored in register P3.
-    /// Register P3 must not be one of the function inputs.
-    ///
-    /// P1 is a 32-bit bitmask indicating whether or not each argument to the
-    /// function was determined to be constant at compile time. If the first
-    /// argument was constant then bit 0 of P1 is set. This is used to determine
-    /// whether meta data associated with a user function argument using the
-    /// sqlite3_set_auxdata() API may be safely retained until the next
-    /// invocation of this opcode.
-    Function {
-        /// Constant argument bitmask
-        const_mask: i32,
-        /// First argument register
-        args: i32,
+    /// Finish the aggregate in register `accum` and replace it with the
+    /// result. `num_args` and `name` must match the `AggStep`s (with no
+    /// steps, the result is that of an empty set: 0 for `count`, NULL for
+    /// `sum`).
+    AggFinal {
+        /// Function name, any case
+        name: String,
+        /// Number of arguments the steps took
+        num_args: i32,
+        /// Accumulator register
+        accum: i32,
+    },
+
+    /// Store the current value of the aggregate in register `accum` in
+    /// register `dest`, leaving the aggregate running (window functions).
+    AggValue {
+        /// Function name, any case
+        name: String,
+        /// Number of arguments the steps took
+        num_args: i32,
+        /// Accumulator register
+        accum: i32,
         /// Destination register
         dest: i32,
     },
 
-    /// Invoke a pure user function (no side effects).
+    /// Call the scalar SQL function `name` (as `abs`, `substr`, `printf`) on
+    /// registers `args..args+num_args` and store the result in `dest`, which
+    /// must not be one of the arguments.
     ///
-    /// Same as Function but for pure functions. P4 is a pointer to an
-    /// sqlite3_context object that contains a pointer to the function to be run.
-    /// Arguments are taken from register P2 and successors.
-    /// The result is stored in register P3.
+    /// Emitted with P2 = `args`, P3 = `dest` and an `sqlite3_context` for the
+    /// function in P4. A function that compares text (`min`, `max`,
+    /// `instr`, ...) reads its collating sequence from a `CollSeq` just
+    /// before it; unless the previous instruction is one, a BINARY `CollSeq`
+    /// is added first, so the call takes two addresses.
     ///
-    /// P1 is a 32-bit bitmask indicating whether or not each argument to the
-    /// function was determined to be constant at compile time.
-    PureFunc {
-        /// Constant argument bitmask
-        const_mask: i32,
+    /// [`finish`] returns [`Error::Function`] if there is no such function
+    /// with `num_args` arguments, or it is an aggregate, part of SQL syntax
+    /// (`coalesce`, `iif`, `likely`, ...: inline functions SQLite compiles
+    /// specially) or a window-only function (`row_number`, `lag`, ...).
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::Function`]: crate::Error::Function
+    Function {
+        /// Function name, any case
+        name: String,
         /// First argument register
         args: i32,
+        /// Number of arguments
+        num_args: i32,
+        /// Destination register
+        dest: i32,
+    },
+
+    /// Like `Function`, for a context that requires a deterministic function
+    /// (a CHECK constraint or index expression): a non-deterministic one
+    /// (`random()`, `date('now')`) fails at run time.
+    PureFunc {
+        /// Function name, any case
+        name: String,
+        /// First argument register
+        args: i32,
+        /// Number of arguments
+        num_args: i32,
         /// Destination register
         dest: i32,
     },
@@ -2904,15 +2885,15 @@ pub enum Insn {
     // =========================================================================
     // Collation and Sorting
     // =========================================================================
-    /// Set the collation sequence for subsequent operations.
-    ///
-    /// P4 is a pointer to a CollSeq structure. If P1 is non-zero, then
-    /// register P1 is set to zero.
-    ///
-    /// Note: P4 (CollSeq pointer) must be set separately.
+    /// Set the collating sequence for the `Function` or `AggStep` right
+    /// after it (`min`, `max` and other functions that compare text read
+    /// it). If `dest` is non-zero, register `dest` is set to 0, and a
+    /// `min`/`max` step sets it to 1 when the row does not change the result.
     CollSeq {
-        /// Register to set to zero (0 if unused)
+        /// Register set to 0 (0 if unused)
         dest: i32,
+        /// The collating sequence (P4)
+        collation: Collation,
     },
 
     // =========================================================================
@@ -3090,7 +3071,6 @@ impl Insn {
 
             Insn::AggStep { .. } => RawOpcode::AggStep as u8,
             Insn::AggFinal { .. } => RawOpcode::AggFinal as u8,
-            Insn::AggStep1 { .. } => RawOpcode::AggStep1 as u8,
             Insn::AggValue { .. } => RawOpcode::AggValue as u8,
             Insn::AggInverse { .. } => RawOpcode::AggInverse as u8,
             Insn::Function { .. } => RawOpcode::Function as u8,
@@ -3481,35 +3461,14 @@ impl Insn {
             Insn::EndCoroutine { coroutine } => (*coroutine, 0, 0, 0),
 
             // Aggregation/Functions
-            Insn::AggStep {
-                args,
-                accum,
-                num_args,
-                ..
-            } => (*args, 0, *accum, *num_args as u16),
-            Insn::AggStep1 {
-                is_inverse,
-                args,
-                accum,
-                num_args,
-            } => (*is_inverse, *args, *accum, *num_args),
-            Insn::AggValue { num_args, dest } => (0, *num_args, *dest, 0),
-            Insn::AggInverse {
-                args,
-                accum,
-                num_args,
-            } => (0, *args, *accum, *num_args),
-            Insn::Function {
-                const_mask,
-                args,
-                dest,
-            } => (*const_mask, *args, *dest, 0),
-            Insn::PureFunc {
-                const_mask,
-                args,
-                dest,
-            } => (*const_mask, *args, *dest, 0),
-            Insn::AggFinal { accum, num_args } => (*accum, *num_args, 0, 0),
+            Insn::AggStep { args, accum, .. } | Insn::AggInverse { args, accum, .. } => {
+                (0, *args, *accum, 0)
+            }
+            Insn::AggValue { accum, dest, .. } => (*accum, 0, *dest, 0),
+            Insn::Function { args, dest, .. } | Insn::PureFunc { args, dest, .. } => {
+                (0, *args, *dest, 0)
+            }
+            Insn::AggFinal { accum, .. } => (*accum, 0, 0, 0),
 
             // Logical
             Insn::And { lhs, rhs, dest } => (*lhs, *rhs, *dest, 0),
@@ -3801,7 +3760,7 @@ impl Insn {
             Insn::Compare { lhs, rhs, key_info } => (*lhs, *rhs, key_info.fields.len() as i32, 0),
 
             // Collation
-            Insn::CollSeq { dest } => (*dest, 0, 0, 0),
+            Insn::CollSeq { dest, .. } => (*dest, 0, 0, 0),
 
             // Advanced cursor
             Insn::ReopenIdx {
@@ -3951,7 +3910,6 @@ impl Insn {
             Insn::EndCoroutine { .. } => "EndCoroutine",
             Insn::AggStep { .. } => "AggStep",
             Insn::AggFinal { .. } => "AggFinal",
-            Insn::AggStep1 { .. } => "AggStep1",
             Insn::AggValue { .. } => "AggValue",
             Insn::AggInverse { .. } => "AggInverse",
             Insn::Function { .. } => "Function",
@@ -4117,22 +4075,6 @@ impl Insn {
 }
 
 impl Insn {
-    /// If SQLite needs an object in this instruction's P4 that the crate
-    /// can't supply yet, what it needs. Running such an instruction without
-    /// it dereferences a NULL pointer, so `ProgramBuilder::finish` rejects it.
-    pub fn unsupported(&self) -> Option<&'static str> {
-        match self {
-            Insn::Function { .. }
-            | Insn::PureFunc { .. }
-            | Insn::AggStep { .. }
-            | Insn::AggStep1 { .. }
-            | Insn::AggFinal { .. }
-            | Insn::AggValue { .. }
-            | Insn::AggInverse { .. } => Some("a function definition (FuncDef)"),
-            _ => None,
-        }
-    }
-
     /// Why this instruction is malformed, if it is. [`finish`] rejects it
     /// with [`Error::InvalidInsn`] instead of letting SQLite read out of
     /// bounds.
@@ -4143,6 +4085,37 @@ impl Insn {
         match self {
             Insn::Affinity { affinities, .. } if affinities.is_empty() => {
                 Some("needs at least one affinity")
+            }
+            Insn::AggStep {
+                args,
+                num_args,
+                accum,
+                ..
+            }
+            | Insn::AggInverse {
+                args,
+                num_args,
+                accum,
+                ..
+            } if (*args..*args + *num_args).contains(accum) => {
+                Some("uses one of its argument registers as the accumulator")
+            }
+            Insn::Function {
+                args,
+                num_args,
+                dest,
+                ..
+            }
+            | Insn::PureFunc {
+                args,
+                num_args,
+                dest,
+                ..
+            } if (*args..*args + *num_args).contains(dest) => {
+                Some("writes its result into one of its argument registers")
+            }
+            Insn::AggValue { accum, dest, .. } if accum == dest => {
+                Some("writes its value into the accumulator")
             }
             Insn::MakeRecord {
                 count, affinities, ..

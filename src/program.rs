@@ -142,6 +142,9 @@ pub struct ProgramBuilder {
     /// The first P4 string `add_with_comment` couldn't pass to SQLite (it
     /// has a NUL byte, or allocation failed). `finish` returns it.
     deferred_error: Option<Error>,
+    /// The aggregate (lowercase name, argument count) each accumulator
+    /// register belongs to.
+    accumulators: std::collections::HashMap<i32, (String, i32)>,
     // Mark as !Send and !Sync
     _marker: PhantomData<*const ()>,
 }
@@ -164,6 +167,7 @@ impl ProgramBuilder {
             instructions: Vec::new(),
             record_addrs: Vec::new(),
             deferred_error: None,
+            accumulators: std::collections::HashMap::new(),
             _marker: PhantomData,
         })
     }
@@ -264,15 +268,6 @@ impl ProgramBuilder {
     ///
     /// [`finish`]: ProgramBuilder::finish
     pub fn add_with_comment(&mut self, insn: Insn, comment: &str) -> Address {
-        if let Some(needs) = insn.unsupported() {
-            // It would crash when run. Keep the addresses right with a Noop;
-            // `finish` reports the error.
-            self.deferred_error.get_or_insert(Error::Unsupported {
-                insn: insn.name(),
-                needs,
-            });
-            return self.add_with_comment(Insn::Noop, comment);
-        }
         if let Insn::Real { value, dest } = insn {
             if value.is_nan() {
                 // SQLite has no NaN (sqlite3_bind_double gives NULL), and
@@ -281,12 +276,16 @@ impl ProgramBuilder {
             }
         }
         if let Some(reason) = insn.invalid() {
-            // SQLite would read out of bounds. Same as above.
+            // SQLite would read out of bounds. Keep the addresses right with
+            // a Noop; `finish` reports the error.
             self.deferred_error.get_or_insert(Error::InvalidInsn {
                 insn: insn.name(),
                 reason,
             });
             return self.add_with_comment(Insn::Noop, comment);
+        }
+        if let Some(addr) = self.add_function_call(&insn, comment) {
+            return addr;
         }
         let mut opcode = insn.raw_opcode() as i32;
         let (mut p1, p2, p3, p5) = insn.operands();
@@ -415,6 +414,146 @@ impl ProgramBuilder {
                 unsafe { ffi::sqlite3VdbeAddOp3(self.raw, opcode, p1, p2, p3) }
             }
         }
+    }
+
+    /// Add `insn` if it calls a SQL function (or is a `CollSeq`), with the
+    /// FuncDef or context SQLite needs, and return its address. `None` for
+    /// any other instruction. On failure, adds a Noop to keep the addresses
+    /// right; `finish` reports the error.
+    fn add_function_call(&mut self, insn: &Insn, comment: &str) -> Option<Address> {
+        let (name, num_args, p1, p2, p3, accum) = match insn {
+            Insn::Function {
+                name,
+                args,
+                num_args,
+                dest,
+            }
+            | Insn::PureFunc {
+                name,
+                args,
+                num_args,
+                dest,
+            } => (name, *num_args, 0, *args, *dest, None),
+            Insn::AggStep {
+                name,
+                args,
+                num_args,
+                accum,
+            }
+            | Insn::AggInverse {
+                name,
+                args,
+                num_args,
+                accum,
+            } => (name, *num_args, 0, *args, *accum, Some(*accum)),
+            Insn::AggFinal {
+                name,
+                num_args,
+                accum,
+            } => (name, *num_args, *accum, 0, 0, Some(*accum)),
+            Insn::AggValue {
+                name,
+                num_args,
+                accum,
+                dest,
+            } => (name, *num_args, *accum, 0, *dest, Some(*accum)),
+            Insn::CollSeq { dest, collation } => {
+                let before = unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) };
+                let addr = unsafe {
+                    ffi::sqlite3_vdbe_add_collseq(
+                        self.raw,
+                        *dest,
+                        collation_name(*collation).as_ptr(),
+                    )
+                };
+                if addr < 0 {
+                    self.deferred_error.get_or_insert(Error::AllocationFailed);
+                    return Some(self.add_with_comment(Insn::Noop, comment));
+                }
+                self.record(
+                    before,
+                    insn,
+                    *dest,
+                    0,
+                    0,
+                    collation.name().to_string(),
+                    comment,
+                );
+                return Some(Address(addr));
+            }
+            _ => return None,
+        };
+        let fail = |this: &mut Self, reason: &'static str| {
+            this.deferred_error.get_or_insert(Error::Function {
+                name: name.clone(),
+                num_args,
+                reason,
+            });
+            Some(this.add_with_comment(Insn::Noop, comment))
+        };
+        if let Some(accum) = accum {
+            let key = (name.to_lowercase(), num_args);
+            match self.accumulators.get(&accum) {
+                Some(owner) if *owner != key => {
+                    return fail(self, "uses the accumulator register of another aggregate");
+                }
+                _ => {
+                    self.accumulators.insert(accum, key);
+                }
+            }
+        }
+        let Ok(c_name) = CString::new(name.as_str()) else {
+            return fail(self, "no such function");
+        };
+        let opcode = insn.raw_opcode() as i32;
+        let addr = unsafe {
+            ffi::sqlite3_vdbe_add_function(self.raw, opcode, p1, p2, p3, num_args, c_name.as_ptr())
+        };
+        if addr < 0 {
+            return fail(
+                self,
+                match addr {
+                    -1 => "no such function",
+                    -2 => "is part of SQL syntax, not callable",
+                    -3 => "is a window-only function",
+                    -4 => "is an aggregate",
+                    -5 => "is not an aggregate",
+                    -6 => "has no inverse (not usable as a window function)",
+                    -7 => "has no value function (not usable as a window function)",
+                    _ => "could not be allocated",
+                },
+            );
+        }
+        // The call is the last op added (a CollSeq may precede it).
+        let at = unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) } - 1;
+        let (r1, r2, r3, _) = insn.operands();
+        let p4 = format!("{}({num_args})", name.to_lowercase());
+        self.record(at, insn, r1, r2, r3, p4, comment);
+        Some(Address(addr))
+    }
+
+    /// Record `insn` at `addr` for the listing.
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &mut self,
+        addr: i32,
+        insn: &Insn,
+        p1: i32,
+        p2: i32,
+        p3: i32,
+        p4: String,
+        comment: &str,
+    ) {
+        self.record_addrs.push(addr);
+        self.instructions.push(InsnRecord {
+            opcode: insn.name().to_string(),
+            p1,
+            p2,
+            p3,
+            p4,
+            p5: 0,
+            comment: comment.to_string(),
+        });
     }
 
     /// Add an op whose P4 is a new SQLite KeyInfo built from `k`. If SQLite
@@ -607,8 +746,8 @@ impl ProgramBuilder {
     ///
     /// # Errors
     ///
-    /// [`Error::Unsupported`] if an instruction needs an object in P4 that
-    /// the crate can't supply yet (see [`Insn::unsupported`]),
+    /// [`Error::Function`] if a function instruction names no SQL function
+    /// callable that way (see [`Insn::Function`]),
     /// [`Error::InvalidInsn`] if an instruction is malformed (see
     /// [`Insn::invalid`]),
     /// [`Error::NulError`] if an instruction other than `String8` had a P4
