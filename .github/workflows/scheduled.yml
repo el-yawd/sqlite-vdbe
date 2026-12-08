@@ -1,0 +1,37 @@
+name: Scheduled
+
+# Longer checks that would slow down every pull request.
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays, 04:00 UTC
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  property-tests:
+    # Every ephyra property, for up to a minute each instead of a few
+    # thousand cases. A failure report includes an EPHYRA_REPLAY line.
+    name: long property tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EPHYRA_TESTS: "100000000"
+      EPHYRA_BUDGET_MS: "60000"
+      EPHYRA_FAILURES: "5"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --test 'ephyra_*'
+
+  upstream-opcodes:
+    # Fails when SQLite's published opcode list has opcodes RawOpcode lacks:
+    # time to update the bundled SQLite (see CONTRIBUTING.md).
+    name: SQLite opcode drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -fsSL https://sqlite.org/opcode.html -o "$RUNNER_TEMP/opcode.html"
+      - run: python3 scripts/check_opcodes.py "$RUNNER_TEMP/opcode.html"

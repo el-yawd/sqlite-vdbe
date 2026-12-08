@@ -1,0 +1,2 @@
+# The bundled SQLite amalgamation: vendored, not ours to diff or count.
+c/sqlite/** linguist-vendored -diff
