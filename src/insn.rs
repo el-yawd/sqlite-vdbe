@@ -2285,12 +2285,17 @@ pub enum Insn {
     // =========================================================================
     // Sorter Operations
     // =========================================================================
-    /// Open a new sorter cursor on a transient index.
+    /// Open sorter cursor `cursor`, which sorts the records inserted with
+    /// `SorterInsert` by `key_info` (an external merge sort, so it handles
+    /// more rows than fit in memory). After `SorterSort`, read them in order
+    /// with `SorterData` and `SorterNext`.
+    ///
+    /// Emitted with P2 = `key_info.num_columns()` and the KeyInfo in P4.
     SorterOpen {
         /// Cursor number
         cursor: i32,
-        /// Number of columns
-        num_columns: i32,
+        /// How records are ordered
+        key_info: KeyInfo,
     },
 
     /// After all records have been inserted into a sorter cursor, invoke this
@@ -2321,12 +2326,19 @@ pub enum Insn {
         target: i32,
     },
 
-    /// Write the current sorter key into register P2.
+    /// Write the current sorter record into register `dest`, then clear the
+    /// column cache of `pseudo_cursor`: the `OpenPseudo` cursor that reads
+    /// `dest`, so its next `Column` decodes the new record.
+    ///
+    /// SQLite clears the cache of cursor P3 unconditionally, so P3 must be
+    /// an open cursor; with `None` it is the sorter itself.
     SorterData {
         /// Cursor number
         cursor: i32,
         /// Destination register
         dest: i32,
+        /// The pseudo cursor reading `dest`, if any (P3)
+        pseudo_cursor: Option<i32>,
     },
 
     /// Write the P3 value into the sorter at cursor P1.
@@ -2337,8 +2349,14 @@ pub enum Insn {
         key: i32,
     },
 
-    /// Compare the key in the sorter to the key constructed by the MakeRecord
-    /// from register P3.
+    /// Compare the first `num_fields` fields of the record in register `key`
+    /// (made by `MakeRecord`) with the sorter's current record. Jump to
+    /// `target` if they differ, or if the sorter record has a NULL in one of
+    /// those fields (NULLs are never equal here); fall through if equal.
+    ///
+    /// SQLite remembers `num_fields` from the first `SorterCompare` on a
+    /// cursor, so every `SorterCompare` on the same cursor must use the same
+    /// value, at most the KeyInfo's `num_columns()`.
     SorterCompare {
         /// Cursor number
         cursor: i32,
@@ -2346,7 +2364,7 @@ pub enum Insn {
         target: i32,
         /// Key register
         key: i32,
-        /// Number of key fields
+        /// Number of fields compared (P4)
         num_fields: i32,
     },
 
@@ -2865,24 +2883,19 @@ pub enum Insn {
     /// Note: P4 must be set separately as it requires a P4_INTARRAY pointer.
     Permutation,
 
-    /// Compare two vectors of registers.
+    /// Compare registers `lhs..lhs+n` with `rhs..rhs+n`, where n is the
+    /// number of key fields in `key_info`, field by field in its order
+    /// (collation, ASC/DESC), and save the result for the `Jump` that must
+    /// follow. NULLs compare equal to each other and less than anything else.
     ///
-    /// Compare registers in reg(P1)..reg(P1+P3-1) with reg(P2)..reg(P2+P3-1).
-    /// Save the comparison result for use by the next Jump instruction.
-    ///
-    /// If P5 has OPFLAG_PERMUTE set, the comparison order is determined by
-    /// the preceding Permutation opcode.
-    ///
-    /// Note: P4 (KeyInfo) must be set separately for collation sequences.
+    /// Emitted with P3 = n and the KeyInfo in P4.
     Compare {
-        /// First register range start
+        /// First register of the left vector
         lhs: i32,
-        /// Second register range start
+        /// First register of the right vector
         rhs: i32,
-        /// Number of registers to compare
-        count: i32,
-        /// Flags (OPFLAG_PERMUTE)
-        flags: u16,
+        /// How the vectors compare
+        key_info: KeyInfo,
     },
 
     // =========================================================================
@@ -3625,21 +3638,22 @@ impl Insn {
             Insn::RowCell { cursor, dest } => (*cursor, *dest, 0, 0),
 
             // Sorter
-            Insn::SorterOpen {
-                cursor,
-                num_columns,
-            } => (*cursor, *num_columns, 0, 0),
+            Insn::SorterOpen { cursor, key_info } => (*cursor, key_info.num_columns(), 0, 0),
             Insn::SorterSort { cursor, target } => (*cursor, *target, 0, 0),
             Insn::Sort { cursor, target } => (*cursor, *target, 0, 0),
             Insn::SorterNext { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::SorterData { cursor, dest } => (*cursor, *dest, 0, 0),
+            Insn::SorterData {
+                cursor,
+                dest,
+                pseudo_cursor,
+            } => (*cursor, *dest, pseudo_cursor.unwrap_or(*cursor), 0),
             Insn::SorterInsert { cursor, key } => (*cursor, *key, 0, 0),
             Insn::SorterCompare {
                 cursor,
                 target,
                 key,
-                num_fields,
-            } => (*cursor, *target, *key, *num_fields as u16),
+                ..
+            } => (*cursor, *target, *key, 0),
             Insn::ResetSorter { cursor } => (*cursor, 0, 0, 0),
 
             // Foreign keys
@@ -3781,12 +3795,7 @@ impl Insn {
 
             // Advanced comparison
             Insn::Permutation => (0, 0, 0, 0),
-            Insn::Compare {
-                lhs,
-                rhs,
-                count,
-                flags,
-            } => (*lhs, *rhs, *count, *flags),
+            Insn::Compare { lhs, rhs, key_info } => (*lhs, *rhs, key_info.fields.len() as i32, 0),
 
             // Collation
             Insn::CollSeq { dest } => (*dest, 0, 0, 0),
@@ -3832,10 +3841,12 @@ impl Insn {
             | Insn::IdxGE { num_fields, .. }
             | Insn::IdxGT { num_fields, .. }
             | Insn::IdxLE { num_fields, .. }
-            | Insn::IdxLT { num_fields, .. } => Some(InsnP4::Int(*num_fields)),
-            Insn::OpenEphemeralIndex { key_info, .. } | Insn::OpenAutoindex { key_info, .. } => {
-                Some(InsnP4::KeyInfo(key_info.clone()))
-            }
+            | Insn::IdxLT { num_fields, .. }
+            | Insn::SorterCompare { num_fields, .. } => Some(InsnP4::Int(*num_fields)),
+            Insn::OpenEphemeralIndex { key_info, .. }
+            | Insn::OpenAutoindex { key_info, .. }
+            | Insn::SorterOpen { key_info, .. }
+            | Insn::Compare { key_info, .. } => Some(InsnP4::KeyInfo(key_info.clone())),
             Insn::IdxDelete { .. } => Some(InsnP4::EmptyIndex),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
             Insn::OpenRead { num_columns, .. } | Insn::OpenWrite { num_columns, .. } => {
@@ -4108,7 +4119,6 @@ impl Insn {
     /// it dereferences a NULL pointer, so `ProgramBuilder::finish` rejects it.
     pub fn unsupported(&self) -> Option<&'static str> {
         match self {
-            Insn::Compare { .. } | Insn::SorterOpen { .. } => Some("a KeyInfo"),
             Insn::Function { .. }
             | Insn::PureFunc { .. }
             | Insn::AggStep { .. }

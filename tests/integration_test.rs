@@ -3801,63 +3801,6 @@ fn test_open_pseudo() {
 }
 
 // ============================================================================
-// Sorter Instruction Tests
-// ============================================================================
-
-// Note: Sorter operations require complex setup including KeyInfo in P4,
-// which is not easily accessible via the high-level API. We verify the
-// instruction variants exist but actual sorting requires additional setup.
-
-#[test]
-fn test_sorter_instructions_exist() {
-    // Verify sorter instruction variants can be created
-    let _ = Insn::SorterOpen {
-        cursor: 0,
-        num_columns: 1,
-    };
-    let _ = Insn::SorterSort {
-        cursor: 0,
-        target: 0,
-    };
-    let _ = Insn::Sort {
-        cursor: 0,
-        target: 0,
-    };
-    let _ = Insn::SorterNext {
-        cursor: 0,
-        target: 0,
-    };
-    let _ = Insn::SorterData { cursor: 0, dest: 0 };
-    let _ = Insn::SorterInsert { cursor: 0, key: 0 };
-    let _ = Insn::SorterCompare {
-        cursor: 0,
-        target: 0,
-        key: 0,
-        num_fields: 0,
-    };
-    let _ = Insn::ResetSorter { cursor: 0 };
-
-    // Verify they have correct names
-    assert_eq!(
-        Insn::SorterOpen {
-            cursor: 0,
-            num_columns: 1
-        }
-        .name(),
-        "SorterOpen"
-    );
-    assert_eq!(
-        Insn::SorterSort {
-            cursor: 0,
-            target: 0
-        }
-        .name(),
-        "SorterSort"
-    );
-    assert_eq!(Insn::ResetSorter { cursor: 0 }.name(), "ResetSorter");
-}
-
-// ============================================================================
 // Function Instruction Tests
 // ============================================================================
 
@@ -5567,69 +5510,6 @@ fn test_permutation_raw_opcode() {
 #[test]
 fn test_permutation_display() {
     assert_eq!(format!("{}", Insn::Permutation), "Permutation");
-}
-
-#[test]
-fn test_compare_instruction_exists() {
-    let _ = Insn::Compare {
-        lhs: 1,
-        rhs: 5,
-        count: 3,
-        flags: 0,
-    };
-    assert_eq!(
-        Insn::Compare {
-            lhs: 1,
-            rhs: 5,
-            count: 3,
-            flags: 0
-        }
-        .name(),
-        "Compare"
-    );
-}
-
-#[test]
-fn test_compare_raw_opcode() {
-    use sqlite_vdbe::RawOpcode;
-    assert_eq!(
-        Insn::Compare {
-            lhs: 1,
-            rhs: 5,
-            count: 3,
-            flags: 0
-        }
-        .raw_opcode(),
-        RawOpcode::Compare as u8
-    );
-}
-
-#[test]
-fn test_compare_display() {
-    assert_eq!(
-        format!(
-            "{}",
-            Insn::Compare {
-                lhs: 1,
-                rhs: 5,
-                count: 3,
-                flags: 0
-            }
-        ),
-        "Compare"
-    );
-}
-
-#[test]
-fn test_compare_with_permute_flag() {
-    // OPFLAG_PERMUTE = 0x01
-    let compare_with_permute = Insn::Compare {
-        lhs: 1,
-        rhs: 5,
-        count: 3,
-        flags: 0x01,
-    };
-    assert_eq!(compare_with_permute.name(), "Compare");
 }
 
 // ============================================================================

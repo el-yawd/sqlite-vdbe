@@ -18,24 +18,6 @@ fn finish_with(insn: Insn) -> Result<(), Error> {
 fn unsupported_instructions_are_rejected() {
     let cases = [
         (
-            Insn::Compare {
-                lhs: 1,
-                rhs: 2,
-                count: 1,
-                flags: 0,
-            },
-            "Compare",
-            "a KeyInfo",
-        ),
-        (
-            Insn::SorterOpen {
-                cursor: 0,
-                num_columns: 1,
-            },
-            "SorterOpen",
-            "a KeyInfo",
-        ),
-        (
             Insn::Function {
                 const_mask: 0,
                 args: 1,
