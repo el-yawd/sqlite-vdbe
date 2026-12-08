@@ -54,13 +54,8 @@ fn main() -> sqlite_vdbe::Result<()> {
 
     // Execute the program
     println!("Executing...");
-    loop {
-        match program.step()? {
-            StepResult::Row => {
-                println!("Result: 1 + 1 = {}", program.column_int(0));
-            }
-            StepResult::Done => break,
-        }
+    while let StepResult::Row = program.step()? {
+        println!("Result: 1 + 1 = {}", program.column_int(0));
     }
 
     // You can also access individual instructions programmatically

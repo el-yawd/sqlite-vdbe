@@ -145,7 +145,7 @@ fn no_affinity_compares_values_as_they_are() {
             run(Op::Eq, int(1), text("1"), flags),
             (false, int(1), text("1"))
         );
-        assert_eq!(run(Op::Lt, int(5), text("1"), flags).0, true);
+        assert!(run(Op::Lt, int(5), text("1"), flags).0);
     }
 }
 
@@ -158,7 +158,7 @@ fn numeric_affinity_converts_numeric_text() {
         run(Op::Eq, int(1), text("1"), flags),
         (true, int(1), text("1"))
     );
-    assert_eq!(run(Op::Gt, int(5), text("10"), flags).0, false);
+    assert!(!run(Op::Gt, int(5), text("10"), flags).0);
     // Text that doesn't look like a number stays text.
     assert_eq!(
         run(Op::Eq, int(1), text("abc"), flags),
@@ -174,7 +174,7 @@ fn text_affinity_converts_numbers_to_text() {
         (true, int(1), text("1"))
     );
     // As text, "5" > "10".
-    assert_eq!(run(Op::Gt, int(5), text("10"), flags).0, true);
+    assert!(run(Op::Gt, int(5), text("10"), flags).0);
 }
 
 #[test]

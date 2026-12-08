@@ -155,10 +155,10 @@ fn remove_main(p: &Prog, i: usize) -> Prog {
     let mut q = p.clone();
     q.main.remove(i);
     for op in q.main.iter_mut() {
-        if let Some(t) = op.target_mut() {
-            if *t > i {
-                *t -= 1;
-            }
+        if let Some(t) = op.target_mut()
+            && *t > i
+        {
+            *t -= 1;
         }
     }
     q

@@ -183,7 +183,7 @@ mod tests {
     fn test_value_types() {
         assert!(Value::Null.is_null());
         assert!(Value::Integer(42).is_integer());
-        assert!(Value::Real(3.14).is_real());
+        assert!(Value::Real(3.25).is_real());
         assert!(Value::Text("hello".into()).is_text());
         assert!(Value::Blob(vec![1, 2, 3]).is_blob());
     }
@@ -201,8 +201,8 @@ mod tests {
         let v: Value = 42i64.into();
         assert_eq!(v, Value::Integer(42));
 
-        let v: Value = 3.14f64.into();
-        assert_eq!(v, Value::Real(3.14));
+        let v: Value = 3.25f64.into();
+        assert_eq!(v, Value::Real(3.25));
 
         let v: Value = "hello".into();
         assert_eq!(v, Value::Text("hello".to_string()));
