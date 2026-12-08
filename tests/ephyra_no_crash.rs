@@ -1,0 +1,164 @@
+//! Property test (ephyra): instructions that need an object SQLite builds
+//! internally (a FuncDef, a KeyInfo, an affinity string) never crash the
+//! process. Until the crate can supply that object, `finish` rejects them
+//! with `Error::Unsupported`; once it can, they must run.
+//!
+//! A segfault can't be caught in-process, so each case runs in a child
+//! process: this test binary, re-run with `--exact crash_probe_child` and the
+//! case in `SQLITE_VDBE_CRASH_CASE`. If crashes dump core slowly on your
+//! system, run with `ulimit -c 0`.
+
+use ephyra::prelude::*;
+use sqlite_vdbe::{Connection, Insn};
+
+const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
+
+/// The instructions under test, by name.
+const KINDS: &[&str] = &[
+    "Affinity",
+    "OpenAutoindex",
+    "SorterOpen",
+    "Compare",
+    "ReopenIdx",
+    "Function",
+    "PureFunc",
+    "AggStep",
+    "AggStep1",
+    "AggFinal",
+    "AggValue",
+    "AggInverse",
+];
+
+/// Registers 1..=8 exist; cursor 0 exists.
+#[derive(Clone, Debug, PartialEq)]
+struct Case {
+    kind: usize,
+    regs: [i32; 3],
+    count: i32,
+}
+
+fn case(g: &mut Source) -> Case {
+    Case {
+        kind: g.index(KINDS.len()),
+        regs: [g.int(1i32..=6), g.int(1i32..=6), g.int(1i32..=6)],
+        count: g.int(0i32..=2),
+    }
+}
+
+fn cases() -> BoxGen<Case> {
+    case.boxed()
+}
+
+fn insn(c: &Case) -> Insn {
+    let [a, b, d] = c.regs;
+    let n = c.count;
+    match KINDS[c.kind] {
+        "Affinity" => Insn::Affinity { start: a, count: n },
+        "OpenAutoindex" => Insn::OpenAutoindex {
+            cursor: 0,
+            num_columns: n,
+        },
+        "SorterOpen" => Insn::SorterOpen {
+            cursor: 0,
+            num_columns: n,
+        },
+        "Compare" => Insn::Compare {
+            lhs: a,
+            rhs: b,
+            count: n,
+            flags: 0,
+        },
+        "ReopenIdx" => Insn::ReopenIdx {
+            cursor: 0,
+            root: 1,
+            db_num: 0,
+            flags: 0,
+        },
+        "Function" => Insn::Function {
+            const_mask: 0,
+            args: a,
+            dest: d,
+        },
+        "PureFunc" => Insn::PureFunc {
+            const_mask: 0,
+            args: a,
+            dest: d,
+        },
+        "AggStep" => Insn::AggStep {
+            func_def: 0,
+            args: a,
+            accum: d,
+            num_args: n,
+        },
+        "AggStep1" => Insn::AggStep1 {
+            is_inverse: 0,
+            args: a,
+            accum: d,
+            num_args: n as u16,
+        },
+        "AggFinal" => Insn::AggFinal {
+            accum: d,
+            num_args: n,
+        },
+        "AggValue" => Insn::AggValue {
+            num_args: n,
+            dest: d,
+        },
+        "AggInverse" => Insn::AggInverse {
+            args: a,
+            accum: d,
+            num_args: n as u16,
+        },
+        k => unreachable!("{k}"),
+    }
+}
+
+/// Build and run the case. Unsupported instructions are rejected by `finish`.
+fn run_case(c: &Case) {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    b.alloc_registers(8);
+    b.alloc_cursor();
+    b.add(Insn::Integer { value: 1, dest: 1 });
+    b.add(insn(c));
+    b.add(Insn::Halt);
+    if let Ok(mut p) = b.finish(0) {
+        let _ = p.step();
+    }
+}
+
+/// The child side: runs the case named in the environment, if any.
+#[test]
+fn crash_probe_child() {
+    let Ok(spec) = std::env::var(CASE_ENV) else {
+        return;
+    };
+    let v: Vec<i32> = spec.split(',').map(|x| x.parse().unwrap()).collect();
+    run_case(&Case {
+        kind: v[0] as usize,
+        regs: [v[1], v[2], v[3]],
+        count: v[4],
+    });
+}
+
+#[ephyra::test(gen = cases(), tests = 200)]
+fn instructions_needing_sqlite_objects_never_crash(c: Case) {
+    let spec = format!(
+        "{},{},{},{},{}",
+        c.kind, c.regs[0], c.regs[1], c.regs[2], c.count
+    );
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crash_probe_child", "--test-threads=1", "-q"])
+        .env(CASE_ENV, &spec)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    // One distinct failure per instruction, so a long run lists them all.
+    ephyra::signature(format!("{} crashes", KINDS[c.kind]));
+    assert!(
+        status.success(),
+        "{} crashed the process ({status}); case {spec}",
+        KINDS[c.kind]
+    );
+}

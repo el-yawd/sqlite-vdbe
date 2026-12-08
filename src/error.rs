@@ -27,6 +27,16 @@ pub enum Error {
     CursorOutOfBounds { index: i32, max: i32 },
     /// Invalid opcode
     InvalidOpcode(u8),
+    /// An instruction the crate can't build yet: SQLite needs an object in
+    /// its P4 (a function definition, a KeyInfo, an affinity string) that the
+    /// crate can't supply, and running it without one crashes. Returned by
+    /// `ProgramBuilder::finish`.
+    Unsupported {
+        /// The instruction's name
+        insn: &'static str,
+        /// What SQLite needs that the crate can't supply
+        needs: &'static str,
+    },
 }
 
 impl Error {
@@ -103,6 +113,9 @@ impl fmt::Display for Error {
                 write!(f, "Cursor {} out of bounds (max: {})", index, max)
             }
             Error::InvalidOpcode(op) => write!(f, "Invalid opcode: {}", op),
+            Error::Unsupported { insn, needs } => {
+                write!(f, "{insn} is not supported yet: it needs {needs} in P4")
+            }
         }
     }
 }
