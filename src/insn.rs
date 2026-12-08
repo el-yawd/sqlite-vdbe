@@ -2156,16 +2156,38 @@ pub enum Insn {
         src: Reg,
     },
 
-    /// Jump to P2 if the type of a column in a btree is one of the types
-    /// specified by the P5 bitmask.
+    /// Jump to `target` if the type of column `column` of the cursor's
+    /// current row is in `type_mask`: 0x01 INTEGER, 0x02 REAL, 0x04 TEXT,
+    /// 0x08 BLOB, 0x10 NULL. Read the column with `Column` first (SQLite
+    /// takes the type from the decoded row). A column past the end of the
+    /// row is NULL, as `Column` reads it.
+    ///
+    /// SQLite cannot tell REAL from NULL here if the database holds a NaN;
+    /// [`Insn::IsTypeReg`] on the value read into a register can.
+    ///
+    /// Emitted with P1 = `cursor`, P3 = `column`, P4 = NULL's type, P5 =
+    /// `type_mask`.
     IsType {
-        /// Cursor number (P1, or -1 for register)
+        /// The cursor
         cursor: Cursor,
         /// Jump target
         target: Label,
-        /// Column or register (P3)
+        /// Column number (P3)
         column: i32,
-        /// Type bitmask
+        /// Types that jump (P5)
+        type_mask: u16,
+    },
+
+    /// Jump to `target` if the type of the value in `src` is in
+    /// `type_mask`: 0x01 INTEGER, 0x02 REAL, 0x04 TEXT, 0x08 BLOB, 0x10 NULL.
+    ///
+    /// Emitted as `IsType` with P1 = -1, P3 = `src`, P5 = `type_mask`.
+    IsTypeReg {
+        /// Register to test
+        src: Reg,
+        /// Jump target
+        target: Label,
+        /// Types that jump (P5)
         type_mask: u16,
     },
 
@@ -3388,7 +3410,7 @@ impl Insn {
             Insn::Cast { .. } => RawOpcode::Cast as u8,
             Insn::Affinity { .. } => RawOpcode::Affinity as u8,
             Insn::RealAffinity { .. } => RawOpcode::RealAffinity as u8,
-            Insn::IsType { .. } => RawOpcode::IsType as u8,
+            Insn::IsType { .. } | Insn::IsTypeReg { .. } => RawOpcode::IsType as u8,
             Insn::IsTrue { .. } => RawOpcode::IsTrue as u8,
 
             // Blob/String
@@ -3893,6 +3915,9 @@ impl Insn {
             }
             Insn::IsType { cursor, .. } => {
                 cursors.push(*cursor);
+            }
+            Insn::IsTypeReg { src, .. } => {
+                regs.push((*src, 1));
             }
             Insn::IsTrue { src, dest, .. } => {
                 regs.push((*src, 1));
@@ -4460,6 +4485,11 @@ impl Insn {
                 column,
                 type_mask,
             } => (cursor.0, target.0, *column, *type_mask),
+            Insn::IsTypeReg {
+                src,
+                target,
+                type_mask,
+            } => (-1, target.0, src.0, *type_mask),
             Insn::IsTrue {
                 src,
                 dest,
@@ -4767,6 +4797,9 @@ impl Insn {
         match self {
             Insn::String8 { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::Blob { value, .. } => Some(InsnP4::Bytes(value.clone())),
+            // The type of a column past the end of the row: NULL (SQLITE_NULL
+            // is 5; SQLite uses 1 << (P4 - 1)).
+            Insn::IsType { .. } => Some(InsnP4::Int(5)),
             Insn::SeekGE { num_fields, .. }
             | Insn::SeekGT { num_fields, .. }
             | Insn::SeekLE { num_fields, .. }
@@ -4905,7 +4938,7 @@ impl Insn {
             Insn::Cast { .. } => "Cast",
             Insn::Affinity { .. } => "Affinity",
             Insn::RealAffinity { .. } => "RealAffinity",
-            Insn::IsType { .. } => "IsType",
+            Insn::IsType { .. } | Insn::IsTypeReg { .. } => "IsType",
             Insn::IsTrue { .. } => "IsTrue",
 
             // Blob/String
