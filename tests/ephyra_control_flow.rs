@@ -335,7 +335,17 @@ fn programs_match_model(p: Prog) {
 
     // The listing: one entry per instruction, jumps resolved.
     let ins = prog.instructions();
-    assert_eq!(ins.len(), addr, "listing length");
+    // After the program, `finish` may add a setup block that sets the
+    // registers to NULL (Null, Goto); nothing else.
+    let tail: Vec<&str> = ins[addr.min(ins.len())..]
+        .iter()
+        .map(|i| i.opcode.as_str())
+        .collect();
+    assert!(
+        ins.len() >= addr && (tail.is_empty() || tail == ["Null", "Goto"]),
+        "listing length {} for {addr} instructions, tail {tail:?}",
+        ins.len()
+    );
     assert_eq!(ins[0].opcode, "Init");
     for (i, op) in p.main.iter().enumerate() {
         let at = &ins[first + i];
