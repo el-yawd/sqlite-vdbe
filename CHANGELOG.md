@@ -7,6 +7,8 @@ version may break the API).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-08
+
 The road to 0.1.0: every `Insn` was audited against SQLite's own opcode
 documentation, each fix is backed by a property test, and instructions that
 SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
@@ -92,5 +94,6 @@ SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
 
 Earlier releases have no changelog.
 
-[Unreleased]: https://github.com/el-yawd/sqlite-vdbe/compare/v0.0.3...HEAD
+[Unreleased]: https://github.com/el-yawd/sqlite-vdbe/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/el-yawd/sqlite-vdbe/compare/v0.0.3...v0.1.0
 [0.0.3]: https://github.com/el-yawd/sqlite-vdbe/releases/tag/v0.0.3
