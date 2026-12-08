@@ -389,6 +389,9 @@ pub enum Insn {
     ///
     /// The value's bits are split across P1 (the low 32 bits) and P3 (the
     /// high 32 bits), as SQLite's `sqlite3VdbeAddDouble` does.
+    ///
+    /// SQLite has no NaN: binding or storing one gives NULL, and `Real`
+    /// must never hold one. A NaN `value` is emitted as `Null` instead.
     Real {
         /// The floating-point value to store (in P1 and P3)
         value: f64,

@@ -273,6 +273,13 @@ impl ProgramBuilder {
             });
             return self.add_with_comment(Insn::Noop, comment);
         }
+        if let Insn::Real { value, dest } = insn {
+            if value.is_nan() {
+                // SQLite has no NaN (sqlite3_bind_double gives NULL), and
+                // OP_Real must not hold one.
+                return self.add_with_comment(Insn::Null { dest, count: 0 }, comment);
+            }
+        }
         if let Some(reason) = insn.invalid() {
             // SQLite would read out of bounds. Same as above.
             self.deferred_error.get_or_insert(Error::InvalidInsn {
