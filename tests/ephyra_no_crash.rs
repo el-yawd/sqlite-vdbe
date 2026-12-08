@@ -16,6 +16,8 @@ const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
 /// The instructions under test, by name.
 const KINDS: &[&str] = &[
     "Affinity",
+    // A parameter number outside SQLite's range.
+    "Variable",
     "OpenAutoindex",
     "SorterOpen",
     "Compare",
@@ -63,6 +65,10 @@ fn insn(c: &Case) -> Insn {
     let [a, b, d] = c.regs;
     let n = c.count;
     match KINDS[c.kind] {
+        "Variable" => Insn::Variable {
+            param: [0, -1, 32767, 40000, 65536][a as usize % 5],
+            dest: d,
+        },
         "Affinity" => Insn::Affinity {
             start: a,
             affinities: vec![Affinity::Text; n as usize],

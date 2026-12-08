@@ -15,6 +15,27 @@ fn finish_with(insn: Insn) -> Result<(), Error> {
 }
 
 #[test]
+fn variable_parameters_outside_sqlites_range_are_rejected() {
+    for param in [0, -1, 32767, 40000] {
+        match finish_with(Insn::Variable { param, dest: 1 }) {
+            Err(Error::InvalidInsn { insn, reason }) => {
+                assert_eq!(
+                    (insn, reason),
+                    ("Variable", "reads a parameter outside 1..=32766")
+                )
+            }
+            other => panic!("param {param}: got {:?}", other.err()),
+        }
+    }
+    for param in [1, 32766] {
+        assert!(
+            finish_with(Insn::Variable { param, dest: 1 }).is_ok(),
+            "{param}"
+        );
+    }
+}
+
+#[test]
 fn malformed_instructions_are_rejected() {
     let cases = [
         (
