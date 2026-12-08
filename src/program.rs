@@ -263,6 +263,15 @@ impl ProgramBuilder {
     ///
     /// [`finish`]: ProgramBuilder::finish
     pub fn add_with_comment(&mut self, insn: Insn, comment: &str) -> Address {
+        if let Some(needs) = insn.unsupported() {
+            // It would crash when run. Keep the addresses right with a Noop;
+            // `finish` reports the error.
+            self.deferred_error.get_or_insert(Error::Unsupported {
+                insn: insn.name(),
+                needs,
+            });
+            return self.add_with_comment(Insn::Noop, comment);
+        }
         let mut opcode = insn.raw_opcode() as i32;
         let (mut p1, p2, p3, p5) = insn.operands();
         let mut name = insn.name().to_string();
@@ -492,6 +501,8 @@ impl ProgramBuilder {
     ///
     /// # Errors
     ///
+    /// [`Error::Unsupported`] if an instruction needs an object in P4 that
+    /// the crate can't supply yet (see [`Insn::unsupported`]),
     /// [`Error::NulError`] if an instruction other than `String8` had a P4
     /// string with a NUL byte, or [`Error::AllocationFailed`] if a P4 string
     /// couldn't be copied (see [`add_with_comment`]).

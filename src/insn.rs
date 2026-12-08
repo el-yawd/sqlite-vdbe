@@ -1853,15 +1853,6 @@ pub enum Insn {
         src: i32,
     },
 
-    /// Generate an error if the type of the content in register P1 does not
-    /// satisfy the type constraints given by P5.
-    TypeCheck {
-        /// Register to check
-        src: i32,
-        /// Type mask (P5)
-        type_mask: u16,
-    },
-
     /// Jump to P2 if the type of a column in a btree is one of the types
     /// specified by the P5 bitmask.
     IsType {
@@ -2369,15 +2360,6 @@ pub enum Insn {
         write: i32,
     },
 
-    /// Open, release or rollback a savepoint.
-    ///
-    /// P1 is the savepoint operation: 0=SAVEPOINT, 1=RELEASE, 2=ROLLBACK.
-    /// P4 is the name of the savepoint.
-    Savepoint {
-        /// Operation (0=begin, 1=release, 2=rollback)
-        operation: i32,
-    },
-
     /// Set the database auto-commit flag to P1 (1 or 0). If P2 is non-zero,
     /// roll back any currently active transaction.
     AutoCommit {
@@ -2430,18 +2412,6 @@ pub enum Insn {
         flags: i32,
     },
 
-    /// Run the SQL statement or statements specified in P4.
-    SqlExec {
-        /// Database index
-        db_num: i32,
-    },
-
-    /// Read and parse all entries from the sqlite_schema table of database P1.
-    ParseSchema {
-        /// Database index
-        db_num: i32,
-    },
-
     /// Load the data for the ANALYZE results for database P1.
     LoadAnalysis {
         /// Database index
@@ -2464,24 +2434,6 @@ pub enum Insn {
         db_num: i32,
         /// Reset rowid flag
         reset_rowid: i32,
-    },
-
-    /// Remove the internal sqlite_schema entry for a table or index.
-    DropTable {
-        /// Database index
-        db_num: i32,
-    },
-
-    /// Remove the internal sqlite_schema entry for an index.
-    DropIndex {
-        /// Database index
-        db_num: i32,
-    },
-
-    /// Remove the internal sqlite_schema entry for a trigger.
-    DropTrigger {
-        /// Database index
-        db_num: i32,
     },
 
     // =========================================================================
@@ -2519,14 +2471,6 @@ pub enum Insn {
         dest: i32,
     },
 
-    /// Return the current rowid offset of cursor P1 in register P2.
-    Offset {
-        /// Cursor number
-        cursor: i32,
-        /// Destination register
-        dest: i32,
-    },
-
     /// Store the maximum number of pages in register P2, or the new max if P3
     /// is positive.
     MaxPgcnt {
@@ -2557,168 +2501,6 @@ pub enum Insn {
     /// table xSync() method. If it is, the error code will be set to
     /// SQLITE_LOCKED.
     VBegin,
-
-    /// Call the xCreate method for a virtual table.
-    ///
-    /// P2 is a register that holds the name of a virtual table in database
-    /// P1. Call the xCreate method for that table.
-    VCreate {
-        /// Database number
-        db_num: i32,
-        /// Register containing table name
-        name_reg: i32,
-    },
-
-    /// Call the xDestroy method for a virtual table.
-    ///
-    /// P4 is the name of a virtual table in database P1. Call the xDestroy
-    /// method of that table.
-    VDestroy {
-        /// Database number
-        db_num: i32,
-    },
-
-    /// Open a cursor to a virtual table.
-    ///
-    /// P4 is a pointer to a virtual table object, an sqlite3_vtab structure.
-    /// P1 is a cursor number. This opcode opens a cursor to the virtual
-    /// table and stores that cursor in P1.
-    VOpen {
-        /// Cursor number
-        cursor: i32,
-    },
-
-    /// Run the xIntegrity method for a virtual table.
-    ///
-    /// P4 is a pointer to a Table object that is a virtual table in schema P1
-    /// that supports the xIntegrity() method. This opcode runs the xIntegrity()
-    /// method for that virtual table, using P3 as the integer argument. If
-    /// an error is reported back, the table name is prepended to the error
-    /// message and that message is stored in P2. If no errors are seen,
-    /// register P2 is set to NULL.
-    VCheck {
-        /// Schema number
-        schema: i32,
-        /// Output register for error message
-        dest: i32,
-        /// Integer argument for xIntegrity
-        arg: i32,
-    },
-
-    /// Set up a ValueList for sqlite3_vtab_in_first()/sqlite3_vtab_in_next().
-    ///
-    /// Set register P2 to be a pointer to a ValueList object for cursor P1
-    /// with cache register P3 and output register P3+1. This ValueList object
-    /// can be used as the first argument to sqlite3_vtab_in_first() and
-    /// sqlite3_vtab_in_next() to extract all of the values stored in the P1
-    /// cursor.
-    VInitIn {
-        /// Cursor number
-        cursor: i32,
-        /// Output register for ValueList pointer
-        dest: i32,
-        /// Cache register
-        cache_reg: i32,
-    },
-
-    /// Filter a virtual table result set.
-    ///
-    /// P1 is a cursor opened using VOpen. P2 is an address to jump to if
-    /// the filtered result set is empty. P4 is either NULL or a string that
-    /// was generated by the xBestIndex method of the module. The interpretation
-    /// of the P4 string is left to the module implementation.
-    ///
-    /// This opcode invokes the xFilter method on the virtual table specified
-    /// by P1. The integer query plan parameter to xFilter is stored in register
-    /// P3. Register P3+1 stores the argc parameter to be passed to the xFilter
-    /// method. Registers P3+2..P3+1+argc are the argc additional parameters
-    /// which are passed to xFilter as argv.
-    VFilter {
-        /// Cursor number
-        cursor: i32,
-        /// Jump target if empty
-        target: i32,
-        /// Register containing query plan
-        args_reg: i32,
-    },
-
-    /// Get a column value from a virtual table.
-    ///
-    /// Store in register P3 the value of the P2-th column of the current row
-    /// of the virtual-table of cursor P1.
-    ///
-    /// If the VColumn opcode is being used to fetch the value of an unchanging
-    /// column during an UPDATE operation, then the P5 value is OPFLAG_NOCHNG.
-    /// This will cause the sqlite3_vtab_nochange() function to return true
-    /// inside the xColumn method of the virtual table implementation.
-    VColumn {
-        /// Cursor number
-        cursor: i32,
-        /// Column number
-        column: i32,
-        /// Destination register
-        dest: i32,
-        /// Flags (e.g., OPFLAG_NOCHNG)
-        flags: u16,
-    },
-
-    /// Advance to the next row in a virtual table result set.
-    ///
-    /// Advance virtual table P1 to the next row in its result set and
-    /// jump to instruction P2. Or, if the virtual table has reached
-    /// the end of its result set, then fall through to the next instruction.
-    VNext {
-        /// Cursor number
-        cursor: i32,
-        /// Jump target if more rows
-        target: i32,
-    },
-
-    /// Rename a virtual table.
-    ///
-    /// P4 is a pointer to a virtual table object, an sqlite3_vtab structure.
-    /// This opcode invokes the corresponding xRename method. The value
-    /// in register P1 is passed as the zName argument to the xRename method.
-    VRename {
-        /// Register containing new name
-        name_reg: i32,
-    },
-
-    /// Update a virtual table (INSERT, UPDATE, or DELETE).
-    ///
-    /// P4 is a pointer to a virtual table object, an sqlite3_vtab structure.
-    /// This opcode invokes the corresponding xUpdate method. P2 values
-    /// are contiguous memory cells starting at P3 to pass to the xUpdate
-    /// invocation. The value in register (P3+P2-1) corresponds to the
-    /// p2th element of the argv array passed to xUpdate.
-    ///
-    /// The xUpdate method will do a DELETE or an INSERT or both.
-    /// The argv\[0\] element (which corresponds to memory cell P3)
-    /// is the rowid of a row to delete. If argv\[0\] is NULL then no
-    /// deletion occurs. The argv\[1\] element is the rowid of the new
-    /// row. This can be NULL to have the virtual table select the new
-    /// rowid for itself. The subsequent elements in the array are
-    /// the values of columns in the new row.
-    ///
-    /// If P2==1 then no insert is performed. argv\[0\] is the rowid of
-    /// a row to delete.
-    ///
-    /// P1 is a boolean flag. If it is set to true and the xUpdate call
-    /// is successful, then the value returned by sqlite3_last_insert_rowid()
-    /// is set to the value of the rowid for the row just inserted.
-    ///
-    /// P5 is the error actions (OE_Replace, OE_Fail, etc) to apply in the case
-    /// of a constraint failure on an insert or update.
-    VUpdate {
-        /// Update rowid flag
-        update_rowid: i32,
-        /// Number of arguments
-        argc: i32,
-        /// First argument register
-        args_reg: i32,
-        /// Error action flags
-        on_error: u16,
-    },
 
     // =========================================================================
     // Miscellaneous
@@ -3135,57 +2917,9 @@ pub enum Insn {
     // =========================================================================
     // Integrity Check
     // =========================================================================
-    /// Check database integrity.
-    ///
-    /// Do an analysis of the database to verify integrity. P1 is the register
-    /// to store error messages. P2 is the number of root pages to check.
-    /// P3 is the register containing the maximum number of errors to report.
-    /// P4 is an array of root page numbers. P5 is the database number.
-    ///
-    /// Note: P4 (int array) must be set separately.
-    IntegrityCk {
-        /// Register for error message output
-        msg_reg: i32,
-        /// Number of root pages in P4 array
-        count: i32,
-        /// Register with max errors to report
-        err_reg: i32,
-        /// Database number
-        db_num: u16,
-    },
-
     // =========================================================================
     // Triggers and Subprograms
     // =========================================================================
-    /// Execute a trigger subprogram.
-    ///
-    /// P4 is a pointer to the SubProgram structure for the trigger.
-    /// P2 is the jump target if the trigger execution completes.
-    /// P3 is a register to allocate runtime space.
-    ///
-    /// Note: P4 (SubProgram pointer) must be set separately.
-    Program {
-        /// Jump target on completion
-        target: i32,
-        /// Register for runtime space allocation
-        runtime_reg: i32,
-        /// Flags
-        flags: u16,
-    },
-
-    /// Copy a trigger parameter to a register.
-    ///
-    /// This opcode is only valid within a trigger subprogram. It copies
-    /// a value from the parent frame to register P2.
-    ///
-    /// P1 is the parameter offset in the parent frame.
-    Param {
-        /// Parameter index in parent frame
-        index: i32,
-        /// Destination register
-        dest: i32,
-    },
-
     // =========================================================================
     // Raw Opcode - For opcodes not yet wrapped
     // =========================================================================
@@ -3313,7 +3047,6 @@ impl Insn {
             Insn::Cast { .. } => RawOpcode::Cast as u8,
             Insn::Affinity { .. } => RawOpcode::Affinity as u8,
             Insn::RealAffinity { .. } => RawOpcode::RealAffinity as u8,
-            Insn::TypeCheck { .. } => RawOpcode::TypeCheck as u8,
             Insn::IsType { .. } => RawOpcode::IsType as u8,
             Insn::IsTrue { .. } => RawOpcode::IsTrue as u8,
 
@@ -3376,7 +3109,6 @@ impl Insn {
 
             // Transactions
             Insn::Transaction { .. } => RawOpcode::Transaction as u8,
-            Insn::Savepoint { .. } => RawOpcode::Savepoint as u8,
             Insn::AutoCommit { .. } => RawOpcode::AutoCommit as u8,
             Insn::Checkpoint { .. } => RawOpcode::Checkpoint as u8,
             Insn::JournalMode { .. } => RawOpcode::JournalMode as u8,
@@ -3384,14 +3116,9 @@ impl Insn {
 
             // Schema
             Insn::CreateBtree { .. } => RawOpcode::CreateBtree as u8,
-            Insn::SqlExec { .. } => RawOpcode::SqlExec as u8,
-            Insn::ParseSchema { .. } => RawOpcode::ParseSchema as u8,
             Insn::LoadAnalysis { .. } => RawOpcode::LoadAnalysis as u8,
             Insn::Destroy { .. } => RawOpcode::Destroy as u8,
             Insn::Clear { .. } => RawOpcode::Clear as u8,
-            Insn::DropTable { .. } => RawOpcode::DropTable as u8,
-            Insn::DropIndex { .. } => RawOpcode::DropIndex as u8,
-            Insn::DropTrigger { .. } => RawOpcode::DropTrigger as u8,
 
             // Cookies
             Insn::ReadCookie { .. } => RawOpcode::ReadCookie as u8,
@@ -3399,22 +3126,11 @@ impl Insn {
 
             // Statistics
             Insn::Count { .. } => RawOpcode::Count as u8,
-            Insn::Offset { .. } => RawOpcode::Offset as u8,
             Insn::MaxPgcnt { .. } => RawOpcode::MaxPgcnt as u8,
             Insn::Pagecount { .. } => RawOpcode::Pagecount as u8,
 
             // Virtual tables
             Insn::VBegin => RawOpcode::VBegin as u8,
-            Insn::VCreate { .. } => RawOpcode::VCreate as u8,
-            Insn::VDestroy { .. } => RawOpcode::VDestroy as u8,
-            Insn::VOpen { .. } => RawOpcode::VOpen as u8,
-            Insn::VCheck { .. } => RawOpcode::VCheck as u8,
-            Insn::VInitIn { .. } => RawOpcode::VInitIn as u8,
-            Insn::VFilter { .. } => RawOpcode::VFilter as u8,
-            Insn::VColumn { .. } => RawOpcode::VColumn as u8,
-            Insn::VNext { .. } => RawOpcode::VNext as u8,
-            Insn::VRename { .. } => RawOpcode::VRename as u8,
-            Insn::VUpdate { .. } => RawOpcode::VUpdate as u8,
 
             Insn::Noop => RawOpcode::Noop as u8,
             Insn::Explain => RawOpcode::Explain as u8,
@@ -3475,12 +3191,8 @@ impl Insn {
             Insn::TableLock { .. } => RawOpcode::TableLock as u8,
 
             // Integrity check
-            Insn::IntegrityCk { .. } => RawOpcode::IntegrityCk as u8,
 
             // Triggers
-            Insn::Program { .. } => RawOpcode::Program as u8,
-            Insn::Param { .. } => RawOpcode::Param as u8,
-
             Insn::Raw { opcode, .. } => *opcode as u8,
         }
     }
@@ -3743,7 +3455,6 @@ impl Insn {
             Insn::Cast { src, affinity } => (*src, *affinity, 0, 0),
             Insn::Affinity { start, count } => (*start, *count, 0, 0),
             Insn::RealAffinity { src } => (*src, 0, 0, 0),
-            Insn::TypeCheck { src, type_mask } => (*src, 0, 0, *type_mask),
             Insn::IsType {
                 cursor,
                 target,
@@ -3899,7 +3610,6 @@ impl Insn {
 
             // Transactions
             Insn::Transaction { db_num, write } => (*db_num, *write, 0, 0),
-            Insn::Savepoint { operation } => (*operation, 0, 0, 0),
             Insn::AutoCommit {
                 auto_commit,
                 rollback,
@@ -3914,8 +3624,6 @@ impl Insn {
                 dest,
                 flags,
             } => (*db_num, *dest, *flags, 0),
-            Insn::SqlExec { db_num } => (*db_num, 0, 0, 0),
-            Insn::ParseSchema { db_num } => (*db_num, 0, 0, 0),
             Insn::LoadAnalysis { db_num } => (*db_num, 0, 0, 0),
             Insn::Destroy { root_page, db_num } => (*root_page, *db_num, 0, 0),
             Insn::Clear {
@@ -3923,9 +3631,6 @@ impl Insn {
                 db_num,
                 reset_rowid,
             } => (*root_page, *db_num, *reset_rowid, 0),
-            Insn::DropTable { db_num } => (*db_num, 0, 0, 0),
-            Insn::DropIndex { db_num } => (*db_num, 0, 0, 0),
-            Insn::DropTrigger { db_num } => (*db_num, 0, 0, 0),
 
             // Cookies
             Insn::ReadCookie {
@@ -3941,7 +3646,6 @@ impl Insn {
 
             // Statistics
             Insn::Count { cursor, dest } => (*cursor, *dest, 0, 0),
-            Insn::Offset { cursor, dest } => (*cursor, *dest, 0, 0),
             Insn::MaxPgcnt {
                 db_num,
                 dest,
@@ -3951,34 +3655,6 @@ impl Insn {
 
             // Virtual tables
             Insn::VBegin => (0, 0, 0, 0),
-            Insn::VCreate { db_num, name_reg } => (*db_num, *name_reg, 0, 0),
-            Insn::VDestroy { db_num } => (*db_num, 0, 0, 0),
-            Insn::VOpen { cursor } => (*cursor, 0, 0, 0),
-            Insn::VCheck { schema, dest, arg } => (*schema, *dest, *arg, 0),
-            Insn::VInitIn {
-                cursor,
-                dest,
-                cache_reg,
-            } => (*cursor, *dest, *cache_reg, 0),
-            Insn::VFilter {
-                cursor,
-                target,
-                args_reg,
-            } => (*cursor, *target, *args_reg, 0),
-            Insn::VColumn {
-                cursor,
-                column,
-                dest,
-                flags,
-            } => (*cursor, *column, *dest, *flags),
-            Insn::VNext { cursor, target } => (*cursor, *target, 0, 0),
-            Insn::VRename { name_reg } => (*name_reg, 0, 0, 0),
-            Insn::VUpdate {
-                update_rowid,
-                argc,
-                args_reg,
-                on_error,
-            } => (*update_rowid, *argc, *args_reg, *on_error),
 
             // Misc
             Insn::Noop => (0, 0, 0, 0),
@@ -4087,20 +3763,8 @@ impl Insn {
             } => (*db_num, *root, *write, 0),
 
             // Integrity check
-            Insn::IntegrityCk {
-                msg_reg,
-                count,
-                err_reg,
-                db_num,
-            } => (*msg_reg, *count, *err_reg, *db_num),
 
             // Triggers
-            Insn::Program {
-                target,
-                runtime_reg,
-                flags,
-            } => (0, *target, *runtime_reg, *flags),
-            Insn::Param { index, dest } => (*index, *dest, 0, 0),
 
             // Raw
             Insn::Raw { p1, p2, p3, p5, .. } => (*p1, *p2, *p3, *p5),
@@ -4217,7 +3881,6 @@ impl Insn {
             Insn::Cast { .. } => "Cast",
             Insn::Affinity { .. } => "Affinity",
             Insn::RealAffinity { .. } => "RealAffinity",
-            Insn::TypeCheck { .. } => "TypeCheck",
             Insn::IsType { .. } => "IsType",
             Insn::IsTrue { .. } => "IsTrue",
 
@@ -4280,7 +3943,6 @@ impl Insn {
 
             // Transactions
             Insn::Transaction { .. } => "Transaction",
-            Insn::Savepoint { .. } => "Savepoint",
             Insn::AutoCommit { .. } => "AutoCommit",
             Insn::Checkpoint { .. } => "Checkpoint",
             Insn::JournalMode { .. } => "JournalMode",
@@ -4288,14 +3950,9 @@ impl Insn {
 
             // Schema
             Insn::CreateBtree { .. } => "CreateBtree",
-            Insn::SqlExec { .. } => "SqlExec",
-            Insn::ParseSchema { .. } => "ParseSchema",
             Insn::LoadAnalysis { .. } => "LoadAnalysis",
             Insn::Destroy { .. } => "Destroy",
             Insn::Clear { .. } => "Clear",
-            Insn::DropTable { .. } => "DropTable",
-            Insn::DropIndex { .. } => "DropIndex",
-            Insn::DropTrigger { .. } => "DropTrigger",
 
             // Cookies
             Insn::ReadCookie { .. } => "ReadCookie",
@@ -4303,22 +3960,11 @@ impl Insn {
 
             // Statistics
             Insn::Count { .. } => "Count",
-            Insn::Offset { .. } => "Offset",
             Insn::MaxPgcnt { .. } => "MaxPgcnt",
             Insn::Pagecount { .. } => "Pagecount",
 
             // Virtual tables
             Insn::VBegin => "VBegin",
-            Insn::VCreate { .. } => "VCreate",
-            Insn::VDestroy { .. } => "VDestroy",
-            Insn::VOpen { .. } => "VOpen",
-            Insn::VCheck { .. } => "VCheck",
-            Insn::VInitIn { .. } => "VInitIn",
-            Insn::VFilter { .. } => "VFilter",
-            Insn::VColumn { .. } => "VColumn",
-            Insn::VNext { .. } => "VNext",
-            Insn::VRename { .. } => "VRename",
-            Insn::VUpdate { .. } => "VUpdate",
 
             Insn::Noop => "Noop",
             Insn::Explain => "Explain",
@@ -4379,13 +4025,29 @@ impl Insn {
             Insn::TableLock { .. } => "TableLock",
 
             // Integrity check
-            Insn::IntegrityCk { .. } => "IntegrityCk",
 
             // Triggers
-            Insn::Program { .. } => "Program",
-            Insn::Param { .. } => "Param",
-
             Insn::Raw { .. } => "Raw",
+        }
+    }
+}
+
+impl Insn {
+    /// If SQLite needs an object in this instruction's P4 that the crate
+    /// can't supply yet, what it needs. Running such an instruction without
+    /// it dereferences a NULL pointer, so `ProgramBuilder::finish` rejects it.
+    pub fn unsupported(&self) -> Option<&'static str> {
+        match self {
+            Insn::Affinity { .. } => Some("an affinity string"),
+            Insn::Compare { .. } | Insn::SorterOpen { .. } => Some("a KeyInfo"),
+            Insn::Function { .. }
+            | Insn::PureFunc { .. }
+            | Insn::AggStep { .. }
+            | Insn::AggStep1 { .. }
+            | Insn::AggFinal { .. }
+            | Insn::AggValue { .. }
+            | Insn::AggInverse { .. } => Some("a function definition (FuncDef)"),
+            _ => None,
         }
     }
 }
