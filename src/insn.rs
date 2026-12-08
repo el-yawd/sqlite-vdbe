@@ -566,15 +566,16 @@ pub enum Insn {
     // =========================================================================
     // Register Operations - Copy and move values
     // =========================================================================
-    /// Make a copy of registers P1..P1+P3 into registers P2..P2+P3.
+    /// Copy the `count` registers from `src` into the `count` registers from
+    /// `dest` (a deep copy: strings and blobs are duplicated). See also
+    /// `SCopy`.
     ///
-    /// If the 0x0002 bit of P5 is set then also clear the MEM_Subtype flag in
-    /// the destination. The 0x0001 bit of P5 indicates that this Copy opcode
-    /// cannot be merged. The 0x0001 bit is used by the query planner and does
-    /// not come into play during query execution.
+    /// Emitted with P3 = `count - 1` (SQLite copies P3 + 1 registers).
+    /// [`finish`] rejects a `count` below 1, and `src == dest` (SQLite would
+    /// free a string before copying it onto itself). Overlapping ranges copy
+    /// one register at a time, from the first.
     ///
-    /// This instruction makes a deep copy of the value. A duplicate is made of
-    /// any string or blob constant. See also SCopy.
+    /// [`finish`]: crate::ProgramBuilder::finish
     Copy {
         /// Source register (first in range)
         src: Reg,
@@ -599,10 +600,12 @@ pub enum Insn {
         dest: Reg,
     },
 
-    /// Move the P3 values in register P1..P1+P3-1 over into registers
-    /// P2..P2+P3-1. Registers P1..P1+P3-1 are left holding a NULL. It is an
-    /// error for register ranges P1..P1+P3-1 and P2..P2+P3-1 to overlap. It is
-    /// an error for P3 to be less than 1.
+    /// Move the `count` registers from `src` into the `count` registers from
+    /// `dest`, leaving the sources NULL. [`finish`] rejects a `count` below 1
+    /// (SQLite would loop until it ran off the registers) and overlapping
+    /// ranges.
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
     Move {
         /// Source register (first in range)
         src: Reg,
@@ -3304,6 +3307,665 @@ impl Insn {
             Insn::Raw { opcode, .. } => *opcode as u8,
         }
     }
+    /// The registers (each with the length of the run it starts) and the
+    /// cursors this instruction uses, for checking them against what the
+    /// builder allocated. `Insn::Raw` reports none.
+    pub(crate) fn handles(&self) -> (Vec<(Reg, i32)>, Vec<Cursor>) {
+        let mut regs = Vec::new();
+        let mut cursors = Vec::new();
+        match self {
+            Insn::Integer { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::Int64 { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::Real { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::String8 { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::Null { dest, count } => {
+                regs.push((*dest, (*count).max(1)));
+            }
+            Insn::Add { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Subtract { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Multiply { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Divide { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Remainder { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Concat { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::BitAnd { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::BitOr { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::ShiftLeft { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::ShiftRight { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::BitNot { src, dest } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Not { src, dest } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::AddImm { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::Copy { src, dest, count } => {
+                regs.push((*src, *count));
+                regs.push((*dest, *count));
+            }
+            Insn::SCopy { src, dest } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Move { src, dest, count } => {
+                regs.push((*src, *count));
+                regs.push((*dest, *count));
+            }
+            Insn::IntCopy { src, dest } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::HaltIfNull { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::Gosub { return_reg, .. } => {
+                regs.push((*return_reg, 1));
+            }
+            Insn::Return { return_reg } => {
+                regs.push((*return_reg, 1));
+            }
+            Insn::If { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::IfNot { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::IsNull { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::NotNull { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::Eq { lhs, rhs, .. } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+            }
+            Insn::Ne { lhs, rhs, .. } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+            }
+            Insn::Lt { lhs, rhs, .. } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+            }
+            Insn::Le { lhs, rhs, .. } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+            }
+            Insn::Gt { lhs, rhs, .. } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+            }
+            Insn::Ge { lhs, rhs, .. } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+            }
+            Insn::IfPos { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::IfNotZero { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::DecrJumpZero { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::MustBeInt { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::ResultRow { start, count } => {
+                regs.push((*start, *count));
+            }
+            Insn::OpenRead { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::OpenWrite { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::OpenReadIndex { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::OpenWriteIndex { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::OpenEphemeral { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::OpenEphemeralIndex { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::Close { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::Rewind { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::Next { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::Prev { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::Last { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::SeekGE {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::SeekGT {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::SeekLE {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::SeekLT {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::SeekRowid { cursor, rowid, .. } => {
+                cursors.push(*cursor);
+                regs.push((*rowid, 1));
+            }
+            Insn::Column { cursor, dest, .. } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::Rowid { cursor, dest } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::NewRowid {
+                cursor,
+                dest,
+                prev_rowid,
+            } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+                regs.extend(prev_rowid.map(|r| (r, 1)));
+            }
+            Insn::Insert {
+                cursor,
+                data,
+                rowid,
+            } => {
+                cursors.push(*cursor);
+                regs.push((*data, 1));
+                regs.push((*rowid, 1));
+            }
+            Insn::Delete { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::MakeRecord {
+                start, count, dest, ..
+            } => {
+                regs.push((*start, *count));
+                regs.push((*dest, 1));
+            }
+            Insn::IdxInsert { cursor, key } => {
+                cursors.push(*cursor);
+                regs.push((*key, 1));
+            }
+            Insn::IdxDelete {
+                cursor,
+                key,
+                num_fields,
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::IdxRowid { cursor, dest } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::InitCoroutine { coroutine, .. } => {
+                regs.push((*coroutine, 1));
+            }
+            Insn::Yield { coroutine } => {
+                regs.push((*coroutine, 1));
+            }
+            Insn::EndCoroutine { coroutine } => {
+                regs.push((*coroutine, 1));
+            }
+            Insn::AggStep {
+                args,
+                num_args,
+                accum,
+                ..
+            } => {
+                regs.push((*args, *num_args));
+                regs.push((*accum, 1));
+            }
+            Insn::AggInverse {
+                args,
+                num_args,
+                accum,
+                ..
+            } => {
+                regs.push((*args, *num_args));
+                regs.push((*accum, 1));
+            }
+            Insn::AggFinal { accum, .. } => {
+                regs.push((*accum, 1));
+            }
+            Insn::AggValue { accum, dest, .. } => {
+                regs.push((*accum, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Function {
+                args,
+                num_args,
+                dest,
+                ..
+            } => {
+                regs.push((*args, *num_args));
+                regs.push((*dest, 1));
+            }
+            Insn::PureFunc {
+                args,
+                num_args,
+                dest,
+                ..
+            } => {
+                regs.push((*args, *num_args));
+                regs.push((*dest, 1));
+            }
+            Insn::And { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Or { lhs, rhs, dest } => {
+                regs.push((*lhs, 1));
+                regs.push((*rhs, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Cast { src, .. } => {
+                regs.push((*src, 1));
+            }
+            Insn::Affinity { start, affinities } => {
+                regs.push((*start, affinities.len() as i32));
+            }
+            Insn::RealAffinity { src } => {
+                regs.push((*src, 1));
+            }
+            Insn::IsType { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::IsTrue { src, dest, .. } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::Blob { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::String { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::Variable { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::SoftNull { dest } => {
+                regs.push((*dest, 1));
+            }
+            Insn::ZeroOrNull {
+                src,
+                dest,
+                null_check,
+            } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+                regs.push((*null_check, 1));
+            }
+            Insn::NullRow { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::BeginSubrtn { return_reg } => {
+                regs.push((*return_reg, 1));
+            }
+            Insn::Found {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::NotFound {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::NotExists { cursor, rowid, .. } => {
+                cursors.push(*cursor);
+                regs.push((*rowid, 1));
+            }
+            Insn::NoConflict {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::IfNoHope {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::IfNullRow { cursor, dest, .. } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::IdxGE {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::IdxGT {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::IdxLE {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::IdxLT {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::Sequence { cursor, dest } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::SequenceTest { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::RowData { cursor, dest } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::DeferredSeek {
+                cursor,
+                table_cursor,
+            } => {
+                cursors.push(*cursor);
+                cursors.push(*table_cursor);
+            }
+            Insn::FinishSeek { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::SeekEnd { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::SeekHit { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::ColumnsUsed { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::OpenDup {
+                cursor,
+                orig_cursor,
+            } => {
+                cursors.push(*cursor);
+                cursors.push(*orig_cursor);
+            }
+            Insn::OpenAutoindex { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::OpenPseudo {
+                cursor, content, ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*content, 1));
+            }
+            Insn::RowCell { cursor, dest } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::SorterOpen { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::SorterSort { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::Sort { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::SorterNext { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::SorterData {
+                cursor,
+                dest,
+                pseudo_cursor,
+            } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+                cursors.extend(*pseudo_cursor);
+            }
+            Insn::SorterInsert { cursor, key } => {
+                cursors.push(*cursor);
+                regs.push((*key, 1));
+            }
+            Insn::SorterCompare {
+                cursor,
+                key,
+                num_fields,
+                ..
+            } => {
+                cursors.push(*cursor);
+                regs.push((*key, (*num_fields).max(1)));
+            }
+            Insn::ResetSorter { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::JournalMode { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::CreateBtree { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::ReadCookie { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::Count { cursor, dest } => {
+                cursors.push(*cursor);
+                regs.push((*dest, 1));
+            }
+            Insn::MaxPgcnt { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::Pagecount { dest, .. } => {
+                regs.push((*dest, 1));
+            }
+            Insn::ClrSubtype { src } => {
+                regs.push((*src, 1));
+            }
+            Insn::GetSubtype { src, dest } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::SetSubtype { src, dest } => {
+                regs.push((*src, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::CursorLock { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::CursorUnlock { cursor } => {
+                cursors.push(*cursor);
+            }
+            Insn::IfSizeBetween { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::IfEmpty { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::MemMax { accum, value } => {
+                regs.push((*accum, 1));
+                regs.push((*value, 1));
+            }
+            Insn::OffsetLimit {
+                limit,
+                dest,
+                offset,
+            } => {
+                regs.push((*limit, 1));
+                regs.push((*dest, 1));
+                regs.push((*offset, 1));
+            }
+            Insn::ReleaseReg { start, count, .. } => {
+                regs.push((*start, *count));
+            }
+            Insn::RowSetAdd { rowset, value } => {
+                regs.push((*rowset, 1));
+                regs.push((*value, 1));
+            }
+            Insn::RowSetRead { rowset, dest, .. } => {
+                regs.push((*rowset, 1));
+                regs.push((*dest, 1));
+            }
+            Insn::RowSetTest { rowset, value, .. } => {
+                regs.push((*rowset, 1));
+                regs.push((*value, 1));
+            }
+            Insn::FilterAdd {
+                filter,
+                key_start,
+                key_count,
+            } => {
+                regs.push((*filter, 1));
+                regs.push((*key_start, *key_count));
+            }
+            Insn::Filter {
+                filter,
+                key_start,
+                key_count,
+                ..
+            } => {
+                regs.push((*filter, 1));
+                regs.push((*key_start, *key_count));
+            }
+            Insn::Compare { lhs, rhs, key_info } => {
+                regs.push((*lhs, key_info.fields.len() as i32));
+                regs.push((*rhs, key_info.fields.len() as i32));
+            }
+            Insn::CollSeq { dest, .. } => {
+                regs.extend(dest.map(|r| (r, 1)));
+            }
+            Insn::ReopenIdx { cursor, .. } => {
+                cursors.push(*cursor);
+            }
+            Insn::CursorHint { cursor } => {
+                cursors.push(*cursor);
+            }
+            _ => {}
+        }
+        (regs, cursors)
+    }
 
     /// Extract the operands (P1, P2, P3, P5) for this instruction
     ///
@@ -3343,7 +4005,7 @@ impl Insn {
             Insn::AddImm { dest, value } => (dest.0, *value, 0, 0),
 
             // Register operations
-            Insn::Copy { src, dest, count } => (src.0, dest.0, *count, 0),
+            Insn::Copy { src, dest, count } => (src.0, dest.0, *count - 1, 0),
             Insn::SCopy { src, dest } => (src.0, dest.0, 0, 0),
             Insn::Move { src, dest, count } => (src.0, dest.0, *count, 0),
             Insn::IntCopy { src, dest } => (src.0, dest.0, 0, 0),
@@ -4203,6 +4865,13 @@ impl Insn {
                 ..
             } if (*args..*args + *num_args).contains(dest) => {
                 Some("writes its result into one of its argument registers")
+            }
+            Insn::Copy { count, .. } | Insn::Move { count, .. } if *count < 1 => {
+                Some("has a count below 1")
+            }
+            Insn::Copy { src, dest, .. } if src == dest => Some("copies registers onto themselves"),
+            Insn::Move { src, dest, count } if src.0 < dest.0 + count && dest.0 < src.0 + count => {
+                Some("moves between overlapping register ranges")
             }
             Insn::Variable { param, .. } if !(1..=MAX_VARIABLE_NUMBER).contains(param) => {
                 Some("reads a parameter outside 1..=32766")

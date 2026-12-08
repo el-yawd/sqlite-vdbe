@@ -423,3 +423,137 @@ fn a_second_init_is_rejected() {
         other => panic!("expected InvalidInsn for Init, got {:?}", other.err()),
     }
 }
+
+#[test]
+fn handles_the_builder_did_not_allocate_are_rejected() {
+    // A register and a cursor from another builder, past this one's.
+    let mut other_conn = Connection::open_in_memory().unwrap();
+    let mut other = other_conn.new_program().unwrap();
+    let far_reg = other.alloc_registers(10) + 9;
+    let far_cursor = (0..3).map(|_| other.alloc_cursor()).last().unwrap();
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut reasons = |build: &dyn Fn(&mut sqlite_vdbe::ProgramBuilder)| {
+        let mut b = conn.new_program().unwrap();
+        build(&mut b);
+        b.add(Insn::Halt);
+        match b.finish(0) {
+            Ok(_) => None,
+            Err(Error::InvalidInsn { insn, reason }) => Some((insn, reason)),
+            Err(e) => panic!("unexpected {e}"),
+        }
+    };
+    let reg = Some(("Integer", "uses a register this builder did not allocate"));
+    assert_eq!(
+        reasons(&|b| {
+            b.alloc_registers(2);
+            b.add(Insn::Integer {
+                value: 1,
+                dest: far_reg,
+            });
+        }),
+        reg
+    );
+    // A run past the end of the allocation.
+    assert_eq!(
+        reasons(&|b| {
+            let r = b.alloc_registers(2);
+            b.add(Insn::ResultRow { start: r, count: 3 });
+        }),
+        Some(("ResultRow", "uses a register this builder did not allocate"))
+    );
+    assert_eq!(
+        reasons(&|b| {
+            let r = b.alloc_registers(3);
+            b.add(Insn::ResultRow { start: r, count: 3 });
+        }),
+        None
+    );
+    // Registers allocated after the instruction count.
+    assert_eq!(
+        reasons(&|b| {
+            let r = b.alloc_register();
+            b.add(Insn::ResultRow { start: r, count: 2 });
+            b.alloc_register();
+        }),
+        None
+    );
+    assert_eq!(
+        reasons(&|b| {
+            b.alloc_cursor();
+            b.add(Insn::OpenEphemeral {
+                cursor: far_cursor,
+                num_columns: 1,
+            });
+        }),
+        Some((
+            "OpenEphemeral",
+            "uses a cursor this builder did not allocate"
+        ))
+    );
+}
+
+#[test]
+fn copy_and_move_misuse_is_rejected() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut check = |make: &dyn Fn(sqlite_vdbe::Reg) -> Insn| {
+        let mut b = conn.new_program().unwrap();
+        let r = b.alloc_registers(6);
+        b.add(make(r));
+        b.add(Insn::Halt);
+        match b.finish(0) {
+            Ok(_) => None,
+            Err(Error::InvalidInsn { reason, .. }) => Some(reason),
+            Err(e) => panic!("unexpected {e}"),
+        }
+    };
+    assert_eq!(
+        check(&|r| Insn::Copy {
+            src: r,
+            dest: r + 3,
+            count: 0
+        }),
+        Some("has a count below 1")
+    );
+    assert_eq!(
+        check(&|r| Insn::Move {
+            src: r,
+            dest: r + 3,
+            count: 0
+        }),
+        Some("has a count below 1")
+    );
+    assert_eq!(
+        check(&|r| Insn::Copy {
+            src: r,
+            dest: r,
+            count: 2
+        }),
+        Some("copies registers onto themselves")
+    );
+    assert_eq!(
+        check(&|r| Insn::Move {
+            src: r,
+            dest: r + 1,
+            count: 2
+        }),
+        Some("moves between overlapping register ranges")
+    );
+    // Overlapping Copy is allowed (one register at a time, from the first).
+    assert_eq!(
+        check(&|r| Insn::Copy {
+            src: r,
+            dest: r + 1,
+            count: 2
+        }),
+        None
+    );
+    assert_eq!(
+        check(&|r| Insn::Move {
+            src: r,
+            dest: r + 2,
+            count: 2
+        }),
+        None
+    );
+}

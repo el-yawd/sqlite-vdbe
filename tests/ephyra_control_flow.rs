@@ -107,7 +107,11 @@ fn straight_op(g: &mut Source) -> Op {
     match g.int(0u8..=4) {
         0 => Op::Set(r, value(g)),
         1 => Op::Null(r),
-        2 => Op::Copy(r, DATA[g.index(DATA.len())]),
+        // To another register (Copy onto itself is rejected by `finish`).
+        2 => {
+            let others: Vec<usize> = DATA.iter().copied().filter(|&d| d != r).collect();
+            Op::Copy(r, others[g.index(others.len())])
+        }
         3 => Op::AddImm(r, *g.pick(&[0, 1, -1, 7, i32::MAX, i32::MIN])),
         _ => Op::Emit(r),
     }
@@ -268,7 +272,7 @@ fn programs_match_model(p: Prog) {
             Op::Copy(s, d) => Insn::Copy {
                 src: regs[*s],
                 dest: regs[*d],
-                count: 0,
+                count: 1,
             },
             Op::AddImm(r, k) => Insn::AddImm {
                 dest: regs[*r],
