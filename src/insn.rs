@@ -2398,15 +2398,19 @@ pub enum Insn {
         mode: i32,
     },
 
-    /// Query the journal mode of database P1 and store the result in register
-    /// P3.
+    /// Change the journal mode of database P1 to P3, and write the resulting
+    /// journal mode, as text ("memory", "wal", ...), into register P2.
+    ///
+    /// P3 is one of SQLite's `PAGER_JOURNALMODE_*` values: -1 only queries
+    /// the current mode, 0 is DELETE, 1 PERSIST, 2 OFF, 3 TRUNCATE, 4 MEMORY
+    /// and 5 WAL.
     JournalMode {
         /// Database index
         db_num: i32,
-        /// Jump target (unused)
-        target: i32,
-        /// Destination register
+        /// Register that receives the resulting journal mode (P2)
         dest: i32,
+        /// The journal mode to set, or -1 to only query it (P3)
+        mode: i32,
     },
 
     /// Run a complete VACUUM operation on the database.
@@ -3902,11 +3906,7 @@ impl Insn {
                 rollback,
             } => (*auto_commit, *rollback, 0, 0),
             Insn::Checkpoint { db_num, mode } => (*db_num, *mode, 0, 0),
-            Insn::JournalMode {
-                db_num,
-                target,
-                dest,
-            } => (*db_num, *target, *dest, 0),
+            Insn::JournalMode { db_num, dest, mode } => (*db_num, *dest, *mode, 0),
             Insn::Vacuum { db_num } => (*db_num, 0, 0, 0),
 
             // Schema

@@ -58,8 +58,9 @@ fn test_program_instructions_accessor() {
     let program = builder.finish(1).unwrap();
     let instructions = program.instructions();
 
-    // Index == address. Address 0 is the Init that every program starts with.
-    assert_eq!(instructions.len(), 4);
+    // Index == address. Address 0 is the Init that every program starts with,
+    // and the program ends with the setup block that sets registers to NULL.
+    assert_eq!(instructions.len(), 6);
     assert_eq!(instructions[0].opcode, "Init");
     assert_eq!(instructions[1].opcode, "Integer");
     assert_eq!(instructions[1].p1, 42);
@@ -68,4 +69,6 @@ fn test_program_instructions_accessor() {
 
     assert_eq!(instructions[2].opcode, "ResultRow");
     assert_eq!(instructions[3].opcode, "Halt");
+    assert_eq!(instructions[4].opcode, "Null");
+    assert_eq!(instructions[5].opcode, "Goto");
 }
