@@ -3771,6 +3771,7 @@ fn test_open_pseudo() {
         start: r_content,
         count: 1,
         dest: r_content,
+        affinities: vec![],
     });
 
     // Open pseudo cursor pointing to the record
@@ -4332,6 +4333,7 @@ fn test_open_dup() {
         start: r_key,
         count: 1,
         dest: r_data,
+        affinities: vec![],
     });
     builder.add(Insn::NewRowid {
         cursor: cursor1,
@@ -4471,6 +4473,7 @@ fn test_seek_end() {
             start: r_data,
             count: 1,
             dest: r_data,
+            affinities: vec![],
         });
         builder.add(Insn::NewRowid {
             cursor,
@@ -4496,6 +4499,7 @@ fn test_seek_end() {
         start: r_data,
         count: 1,
         dest: r_data,
+        affinities: vec![],
     });
     builder.add(Insn::NewRowid {
         cursor,
@@ -4583,6 +4587,7 @@ fn test_count_with_rows() {
             start: r_data,
             count: 1,
             dest: r_data,
+            affinities: vec![],
         });
         builder.add(Insn::NewRowid {
             cursor,
@@ -4641,6 +4646,7 @@ fn test_row_data() {
         start: r_data,
         count: 1,
         dest: r_data,
+        affinities: vec![],
     });
     builder.add(Insn::NewRowid {
         cursor,
@@ -4710,6 +4716,7 @@ fn test_blob_via_makerecord() {
         start: r1,
         count: 1,
         dest: r2,
+        affinities: vec![],
     });
     builder.add(Insn::ResultRow {
         start: r2,

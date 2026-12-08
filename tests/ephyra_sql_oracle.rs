@@ -10,6 +10,9 @@
 //!   comparison is true, under the documented `CmpFlags` NULL rules.
 //! - `loaded_values_round_trip` / `bound_values_round_trip`: a value loaded
 //!   with an `Insn` or bound with `bind` reads back unchanged.
+//! - `affinity_matches_column_affinity` / `make_record_affinity_matches_column_affinity`:
+//!   `Affinity`, and `MakeRecord` with affinities, convert each value exactly
+//!   as storing it in a column with that affinity does.
 //!
 //! Budget: `EPHYRA_TESTS`, `EPHYRA_BUDGET_MS`, `EPHYRA_SEED`. Reproduce a
 //! failure with the `EPHYRA_REPLAY=...` line from its report.
@@ -591,4 +594,240 @@ fn bound_values_round_trip(v: Bound) {
         _ => Ok(value.clone()),
     };
     assert!(same(&got, &expected), "bound {value:?}, read back {got:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Affinity
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Arbitrary)]
+enum Aff {
+    None,
+    Blob,
+    Text,
+    Numeric,
+    Integer,
+    Real,
+    FlexNum,
+}
+
+impl Aff {
+    fn affinity(self) -> Affinity {
+        match self {
+            Aff::None => Affinity::None,
+            Aff::Blob => Affinity::Blob,
+            Aff::Text => Affinity::Text,
+            Aff::Numeric => Affinity::Numeric,
+            Aff::Integer => Affinity::Integer,
+            Aff::Real => Affinity::Real,
+            Aff::FlexNum => Affinity::FlexNum,
+        }
+    }
+
+    /// The column type with this affinity. NONE converts nothing, like BLOB.
+    /// FLEXNUM has no column type: it converts like NUMERIC, except that a
+    /// REAL stays REAL (see `expected_column`).
+    fn column_type(self) -> &'static str {
+        match self {
+            Aff::None | Aff::Blob => "BLOB",
+            Aff::Text => "TEXT",
+            Aff::Numeric | Aff::FlexNum => "NUMERIC",
+            Aff::Integer => "INTEGER",
+            Aff::Real => "REAL",
+        }
+    }
+}
+
+/// A value to convert, and the affinity to convert it with. A blob is
+/// made from text with `CAST(... AS BLOB)`, so its bytes are valid UTF-8.
+#[derive(Clone, Debug, PartialEq)]
+struct Cell {
+    value: Bound,
+    aff: Aff,
+}
+
+fn cell(g: &mut Source) -> Cell {
+    let value = if g.bool_with(0.15) {
+        Bound::Blob(g.draw(&texts()).into_bytes())
+    } else {
+        Bound::Lit(sql_lit(g))
+    };
+    Cell {
+        value,
+        aff: g.draw(&ephyra::any::<Aff>()),
+    }
+}
+
+fn rows() -> BoxGen<Vec<Cell>> {
+    gens::vec(cell.boxed()).len(1..=6).boxed()
+}
+
+impl Bound {
+    fn value(&self) -> V {
+        match self {
+            Bound::Lit(l) => l.value(),
+            Bound::Blob(b) => V::Blob(b.clone()),
+        }
+    }
+}
+
+/// Load `cells` into consecutive registers from `start`.
+fn load_cells(b: &mut ProgramBuilder, cells: &[Cell], start: i32) {
+    for (i, c) in cells.iter().enumerate() {
+        let dest = start + i as i32;
+        match &c.value {
+            Bound::Lit(l) => load(b, l, dest),
+            Bound::Blob(v) => {
+                let text = String::from_utf8(v.clone()).unwrap();
+                load(b, &Lit::Text(text), dest);
+                b.add(Insn::Cast {
+                    src: dest,
+                    affinity: Affinity::Blob.code() as i32,
+                });
+            }
+        }
+    }
+}
+
+/// Step once and read `n` columns.
+fn run_program(mut p: sqlite_vdbe::Program, n: usize) -> Vec<Outcome> {
+    match p.step() {
+        Ok(StepResult::Row) => (0..n as i32).map(|i| Ok(p.column_value(i))).collect(),
+        Ok(StepResult::Done) => panic!("no row"),
+        Err(err) => vec![Err(err.sqlite_code()); n],
+    }
+}
+
+/// Store each value in a column with its affinity and read the row back.
+fn expected_columns(cells: &[Cell]) -> Vec<Outcome> {
+    let cols: Vec<String> = cells
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("c{i} {}", c.aff.column_type()))
+        .collect();
+    let conn = Connection::open_in_memory().unwrap();
+    let mut create = conn
+        .prepare(&format!("CREATE TABLE t({})", cols.join(", ")))
+        .unwrap();
+    assert_eq!(create.step().unwrap(), StepResult::Done);
+    let marks: Vec<String> = (1..=cells.len()).map(|i| format!("?{i}")).collect();
+    let mut insert = conn
+        .prepare(&format!("INSERT INTO t VALUES({})", marks.join(", ")))
+        .unwrap();
+    for (i, c) in cells.iter().enumerate() {
+        insert.bind(i as i32 + 1, &c.value.value()).unwrap();
+    }
+    assert_eq!(insert.step().unwrap(), StepResult::Done);
+    let p = conn.prepare("SELECT * FROM t").unwrap();
+    let mut out = run_program(p, cells.len());
+    for (o, c) in out.iter_mut().zip(cells) {
+        if let (Aff::FlexNum, V::Real(_)) = (c.aff, c.value.value()) {
+            *o = Ok(c.value.value());
+        }
+    }
+    out
+}
+
+fn assert_same_columns(what: &str, cells: &[Cell], got: &[Outcome], expected: &[Outcome]) {
+    for (i, c) in cells.iter().enumerate() {
+        assert!(
+            same(&got[i], &expected[i]),
+            "{what}: {:?} with affinity {:?} (register {i} of {cells:?})\n  \
+             built program: {:?}\n  column:        {:?}",
+            c.value,
+            c.aff,
+            got[i],
+            expected[i]
+        );
+    }
+}
+
+#[ephyra::test(gen = rows(), tests = 3000)]
+fn affinity_matches_column_affinity(cells: Vec<Cell>) {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    let start = b.alloc_registers(cells.len() as i32);
+    load_cells(&mut b, &cells, start);
+    b.add(Insn::Affinity {
+        start,
+        affinities: cells.iter().map(|c| c.aff.affinity()).collect(),
+    });
+    b.add(Insn::ResultRow {
+        start,
+        count: cells.len() as i32,
+    });
+    b.add(Insn::Halt);
+    let p = b.finish(cells.len() as u16).unwrap();
+    let got = run_program(p, cells.len());
+    assert_same_columns("Affinity", &cells, &got, &expected_columns(&cells));
+}
+
+/// `MakeRecord` with affinities, stored in an ephemeral table and read back
+/// with `Column`. Like SQLite's own programs, a REAL column is read with
+/// `RealAffinity` after `Column`, since `MakeRecord` stores an integral REAL
+/// as an integer. `prefix` affinities are given; the rest are BLOB.
+#[ephyra::test(tests = 3000)]
+fn make_record_affinity_matches_column_affinity(
+    #[ephyra(gen = rows())] cells: Vec<Cell>,
+    #[ephyra(gen = gens::int(0usize..=6))] prefix: usize,
+) {
+    let prefix = prefix.min(cells.len());
+    let mut cells = cells;
+    for c in &mut cells[prefix..] {
+        c.aff = Aff::Blob;
+    }
+    let n = cells.len() as i32;
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    let cursor = b.alloc_cursor();
+    let start = b.alloc_registers(n);
+    let (record, rowid) = (b.alloc_register(), b.alloc_register());
+    let out = b.alloc_registers(n);
+    load_cells(&mut b, &cells, start);
+    b.add(Insn::OpenEphemeral {
+        cursor,
+        num_columns: n,
+    });
+    b.add(Insn::MakeRecord {
+        start,
+        count: n,
+        dest: record,
+        affinities: cells[..prefix].iter().map(|c| c.aff.affinity()).collect(),
+    });
+    b.add(Insn::NewRowid {
+        cursor,
+        dest: rowid,
+        prev_rowid: 0,
+    });
+    b.add(Insn::Insert {
+        cursor,
+        data: record,
+        rowid,
+    });
+    let empty = b.make_label();
+    b.add(Insn::Rewind {
+        cursor,
+        target: empty,
+    });
+    for (i, c) in cells.iter().enumerate() {
+        b.add(Insn::Column {
+            cursor,
+            column: i as i32,
+            dest: out + i as i32,
+        });
+        if c.aff == Aff::Real {
+            b.add(Insn::RealAffinity {
+                src: out + i as i32,
+            });
+        }
+    }
+    b.add(Insn::ResultRow {
+        start: out,
+        count: n,
+    });
+    b.resolve_label(empty);
+    b.add(Insn::Halt);
+    let p = b.finish(n as u16).unwrap();
+    let got = run_program(p, cells.len());
+    assert_same_columns("MakeRecord", &cells, &got, &expected_columns(&cells));
 }

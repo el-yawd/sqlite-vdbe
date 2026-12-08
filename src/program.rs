@@ -272,6 +272,14 @@ impl ProgramBuilder {
             });
             return self.add_with_comment(Insn::Noop, comment);
         }
+        if let Some(reason) = insn.invalid() {
+            // SQLite would read out of bounds. Same as above.
+            self.deferred_error.get_or_insert(Error::InvalidInsn {
+                insn: insn.name(),
+                reason,
+            });
+            return self.add_with_comment(Insn::Noop, comment);
+        }
         let mut opcode = insn.raw_opcode() as i32;
         let (mut p1, p2, p3, p5) = insn.operands();
         let mut name = insn.name().to_string();
@@ -503,6 +511,8 @@ impl ProgramBuilder {
     ///
     /// [`Error::Unsupported`] if an instruction needs an object in P4 that
     /// the crate can't supply yet (see [`Insn::unsupported`]),
+    /// [`Error::InvalidInsn`] if an instruction is malformed (see
+    /// [`Insn::invalid`]),
     /// [`Error::NulError`] if an instruction other than `String8` had a P4
     /// string with a NUL byte, or [`Error::AllocationFailed`] if a P4 string
     /// couldn't be copied (see [`add_with_comment`]).

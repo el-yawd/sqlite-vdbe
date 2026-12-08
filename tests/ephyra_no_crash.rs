@@ -1,7 +1,8 @@
 //! Property test (ephyra): instructions that need an object SQLite builds
 //! internally (a FuncDef, a KeyInfo, an affinity string) never crash the
 //! process. Until the crate can supply that object, `finish` rejects them
-//! with `Error::Unsupported`; once it can, they must run.
+//! with `Error::Unsupported`; once it can, they must run (or, if malformed,
+//! be rejected with `Error::InvalidInsn`).
 //!
 //! A segfault can't be caught in-process, so each case runs in a child
 //! process: this test binary, re-run with `--exact crash_probe_child` and the
@@ -9,7 +10,7 @@
 //! system, run with `ulimit -c 0`.
 
 use ephyra::prelude::*;
-use sqlite_vdbe::{Connection, Insn};
+use sqlite_vdbe::{Affinity, Connection, Insn};
 
 const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
 
@@ -53,7 +54,10 @@ fn insn(c: &Case) -> Insn {
     let [a, b, d] = c.regs;
     let n = c.count;
     match KINDS[c.kind] {
-        "Affinity" => Insn::Affinity { start: a, count: n },
+        "Affinity" => Insn::Affinity {
+            start: a,
+            affinities: vec![Affinity::Text; n as usize],
+        },
         "OpenAutoindex" => Insn::OpenAutoindex {
             cursor: 0,
             num_columns: n,
