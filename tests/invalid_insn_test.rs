@@ -186,3 +186,55 @@ fn callable_functions_are_accepted() {
         None
     );
 }
+
+fn seek_scan_error(open_index: bool, then_seek: bool) -> Option<Error> {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    let key = b.alloc_register();
+    let cursor = b.alloc_cursor();
+    b.add(if open_index {
+        Insn::OpenEphemeralIndex {
+            cursor,
+            key_info: sqlite_vdbe::KeyInfo::new(1),
+        }
+    } else {
+        Insn::OpenEphemeral {
+            cursor,
+            num_columns: 1,
+        }
+    });
+    let (found, miss) = (b.make_label(), b.make_label());
+    b.add(Insn::SeekScan {
+        steps: 1,
+        target: found,
+    });
+    if then_seek {
+        b.add(Insn::SeekGE {
+            cursor,
+            target: miss,
+            key,
+            num_fields: 1,
+        });
+    }
+    b.resolve_label(found);
+    b.resolve_label(miss);
+    b.add(Insn::Halt);
+    b.finish(0).err()
+}
+
+#[test]
+fn seek_scan_needs_a_seek_ge_on_an_index_cursor_next() {
+    assert!(seek_scan_error(true, true).is_none());
+    for (index, seek) in [(true, false), (false, true)] {
+        match seek_scan_error(index, seek) {
+            Some(Error::InvalidInsn { insn, reason }) => assert_eq!(
+                (insn, reason),
+                (
+                    "SeekScan",
+                    "must be followed by a SeekGE on an index cursor"
+                )
+            ),
+            other => panic!("index={index} seek={seek}: got {other:?}"),
+        }
+    }
+}

@@ -30,6 +30,8 @@ const KINDS: &[&str] = &[
     "IdxDelete",
     // SQLite clears the column cache of cursor P3.
     "SorterData",
+    // SQLite reads the next instruction (here Halt) as a SeekGE.
+    "SeekScan",
 ];
 
 /// Aggregates with 0, 1 and 2 arguments.
@@ -77,6 +79,10 @@ fn insn(c: &Case) -> Insn {
             lhs: a,
             rhs: b,
             key_info: KeyInfo::new(n as usize),
+        },
+        "SeekScan" => Insn::SeekScan {
+            steps: n,
+            target: 0,
         },
         // On a sorted sorter at cursor 1, with cursor 0 never opened.
         "SorterData" => Insn::SorterData {
