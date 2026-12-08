@@ -16,6 +16,8 @@ const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
 /// The instructions under test, by name.
 const KINDS: &[&str] = &[
     "Affinity",
+    // A parameter number outside SQLite's range.
+    "Variable",
     "OpenAutoindex",
     "SorterOpen",
     "Compare",
@@ -30,8 +32,6 @@ const KINDS: &[&str] = &[
     "IdxDelete",
     // SQLite clears the column cache of cursor P3.
     "SorterData",
-    // A parameter number outside SQLite's range.
-    "Variable",
 ];
 
 /// Aggregates with 0, 1 and 2 arguments.
