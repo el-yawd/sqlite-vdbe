@@ -79,6 +79,45 @@ SQLITE_API void sqlite3_vdbe_make_ready(Vdbe *p, int nMem, int nCursor){
 }
 
 /*
+** Look up the value of an internal SQLite constant that the Rust side
+** mirrors (src/ffi.rs), so a test can check the two agree after SQLite is
+** updated. Returns SQLITE_OK and sets *pValue, or SQLITE_NOTFOUND.
+*/
+SQLITE_API int sqlite3_vdbe_constant(const char *zName, int *pValue){
+  static const struct { const char *zName; int iValue; } aConst[] = {
+    { "P4_NOTUSED",    P4_NOTUSED },
+    { "P4_TRANSIENT",  P4_TRANSIENT },
+    { "P4_STATIC",     P4_STATIC },
+    { "P4_COLLSEQ",    P4_COLLSEQ },
+    { "P4_INT32",      P4_INT32 },
+    { "P4_SUBPROGRAM", P4_SUBPROGRAM },
+    { "P4_TABLE",      P4_TABLE },
+    { "P4_INDEX",      P4_INDEX },
+    { "P4_DYNAMIC",    P4_DYNAMIC },
+    { "P4_FUNCDEF",    P4_FUNCDEF },
+    { "P4_KEYINFO",    P4_KEYINFO },
+    { "P4_EXPR",       P4_EXPR },
+    { "P4_MEM",        P4_MEM },
+    { "P4_VTAB",       P4_VTAB },
+    { "P4_INTARRAY",   P4_INTARRAY },
+    { "P4_FUNCCTX",    P4_FUNCCTX },
+    { "P4_TABLEREF",   P4_TABLEREF },
+    { "P4_SUBRTNSIG",  P4_SUBRTNSIG },
+    /* sqlite3OpcodeProperty[] has one entry per opcode */
+    { "OPCODE_COUNT",  (int)sizeof(sqlite3OpcodeProperty) },
+  };
+  int i;
+  if( zName==0 || pValue==0 ) return SQLITE_MISUSE;
+  for(i=0; i<(int)(sizeof(aConst)/sizeof(aConst[0])); i++){
+    if( strcmp(aConst[i].zName, zName)==0 ){
+      *pValue = aConst[i].iValue;
+      return SQLITE_OK;
+    }
+  }
+  return SQLITE_NOTFOUND;
+}
+
+/*
 ** Get the number of opcodes currently in the program.
 */
 SQLITE_API int sqlite3_vdbe_op_count(Vdbe *p){
