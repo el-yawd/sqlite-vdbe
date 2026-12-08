@@ -85,18 +85,17 @@ pub const P4_COLLSEQ: c_int = -2;
 pub const P4_INT32: c_int = -3;
 pub const P4_SUBPROGRAM: c_int = -4;
 pub const P4_TABLE: c_int = -5;
-pub const P4_DYNAMIC: c_int = -6;
-pub const P4_FUNCDEF: c_int = -7;
-pub const P4_KEYINFO: c_int = -8;
-pub const P4_EXPR: c_int = -9;
-pub const P4_MEM: c_int = -10;
-pub const P4_VTAB: c_int = -11;
-pub const P4_REAL: c_int = -12;
-pub const P4_INT64: c_int = -13;
-pub const P4_INTARRAY: c_int = -14;
-pub const P4_FUNCCTX: c_int = -15;
-pub const P4_TABLEREF: c_int = -16;
-pub const P4_SUBRTNSIG: c_int = -17;
+pub const P4_INDEX: c_int = -6;
+pub const P4_DYNAMIC: c_int = -7;
+pub const P4_FUNCDEF: c_int = -8;
+pub const P4_KEYINFO: c_int = -9;
+pub const P4_EXPR: c_int = -10;
+pub const P4_MEM: c_int = -11;
+pub const P4_VTAB: c_int = -12;
+pub const P4_INTARRAY: c_int = -13;
+pub const P4_FUNCCTX: c_int = -14;
+pub const P4_TABLEREF: c_int = -15;
+pub const P4_SUBRTNSIG: c_int = -16;
 
 // =============================================================================
 // VDBE states
@@ -290,6 +289,9 @@ unsafe extern "C" {
 
     /// Get the number of opcodes in the program
     pub fn sqlite3_vdbe_op_count(p: *mut Vdbe) -> c_int;
+
+    /// Look up an internal SQLite constant mirrored in this module (SQLITE_NOTFOUND if unknown)
+    pub fn sqlite3_vdbe_constant(zName: *const c_char, pValue: *mut c_int) -> c_int;
 
     /// Read the opcode, p1, p2, p3 and p5 at `addr` (SQLITE_RANGE if out of range)
     pub fn sqlite3_vdbe_op_operands(

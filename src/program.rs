@@ -258,8 +258,6 @@ impl ProgramBuilder {
         // Get P4 string representation for display
         let p4_str = match insn.p4() {
             Some(InsnP4::Int(i)) => i.to_string(),
-            Some(InsnP4::Int64(i)) => i.to_string(),
-            Some(InsnP4::Real(r)) => format!("{:?}", r),
             Some(InsnP4::String(ref s)) => s.clone(),
             None => String::new(),
         };
@@ -282,28 +280,6 @@ impl ProgramBuilder {
             let addr = match p4 {
                 InsnP4::Int(i) => unsafe {
                     ffi::sqlite3VdbeAddOp4Int(self.raw, opcode, p1, p2, p3, i)
-                },
-                InsnP4::Int64(i) => unsafe {
-                    // For Int64, we need to use sqlite3_malloc because SQLite will
-                    // call sqlite3_free on the P4 pointer when the VDBE is finalized
-                    let addr = ffi::sqlite3VdbeAddOp2(self.raw, opcode, p1, p2);
-                    let ptr = ffi::sqlite3_malloc(std::mem::size_of::<i64>() as i32);
-                    if !ptr.is_null() {
-                        *(ptr as *mut i64) = i;
-                        ffi::sqlite3VdbeChangeP4(self.raw, addr, ptr as *const i8, ffi::P4_INT64);
-                    }
-                    addr
-                },
-                InsnP4::Real(r) => unsafe {
-                    // For Real, we need to use sqlite3_malloc because SQLite will
-                    // call sqlite3_free on the P4 pointer when the VDBE is finalized
-                    let addr = ffi::sqlite3VdbeAddOp2(self.raw, opcode, p1, p2);
-                    let ptr = ffi::sqlite3_malloc(std::mem::size_of::<f64>() as i32);
-                    if !ptr.is_null() {
-                        *(ptr as *mut f64) = r;
-                        ffi::sqlite3VdbeChangeP4(self.raw, addr, ptr as *const i8, ffi::P4_REAL);
-                    }
-                    addr
                 },
                 InsnP4::String(ref s) => {
                     if let Ok(c_str) = CString::new(s.as_str()) {

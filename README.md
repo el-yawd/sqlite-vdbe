@@ -18,7 +18,7 @@ Add this to your `Cargo.toml`:
 sqlite-vdbe = "0.0.3"
 ```
 
-SQLite 3.51.2 is bundled and compiled automatically during build.
+SQLite 3.55.0 is bundled and compiled automatically during build.
 
 ## Quick Start
 
@@ -108,12 +108,25 @@ builder.add(Insn::Integer { value: 42, dest: r1 });  // Executed
 
 ## Thread Safety
 
-This crate compiles SQLite with `SQLITE_THREADSAFE=0` for simplicity. All types are `!Send` and `!Sync`. Use one connection per thread.
+This crate compiles SQLite in multi-thread mode (`SQLITE_THREADSAFE=2`): separate connections on separate threads are safe. All types are `!Send` and `!Sync`, so each connection stays on the thread that opened it. Use one connection per thread.
 
 ## Features
 
-- `bundled` (default): Compiles the bundled SQLite 3.51.2 amalgamation
+- `bundled` (default): Compiles the bundled SQLite 3.55.0 amalgamation
 
 ## Requirements
 
 - A C compiler (cc)
+
+## Updating the bundled SQLite
+
+Opcode numbers and some internal constants change between SQLite versions,
+and a stale copy fails silently. After replacing `c/sqlite/sqlite3.{c,h}`:
+
+1. Regenerate the `RawOpcode` enum from the `#define OP_*` lines of the
+   `opcodes.h` section of `sqlite3.c`, and update the `P4_*` constants in
+   `src/ffi.rs` from `vdbe.h`.
+2. Diff the `/* Opcode: ... */` comments of `vdbe.c` between the two versions,
+   and update each `Insn` whose operands changed.
+3. `cargo test`. `tests/constants_test.rs` compares every `RawOpcode` and
+   `P4_*` value with the compiled SQLite.

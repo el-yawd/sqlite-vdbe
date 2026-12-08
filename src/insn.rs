@@ -33,7 +33,8 @@
 /// Raw opcode values from SQLite's opcodes.h
 ///
 /// These are the numeric values that map to SQLite's internal opcodes.
-/// They must match the SQLite version being linked against (3.51.2).
+/// They must match the SQLite version being linked against (3.55.0).
+/// `tests/constants_test.rs` checks every value against the bundled SQLite.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(non_camel_case_types)]
@@ -63,28 +64,28 @@ pub enum RawOpcode {
     SeekLE = 22,
     SeekGE = 23,
     SeekGT = 24,
-    IfNotOpen = 25,
-    IfNoHope = 26,
-    NoConflict = 27,
-    NotFound = 28,
-    Found = 29,
-    SeekRowid = 30,
-    NotExists = 31,
-    Last = 32,
-    IfSizeBetween = 33,
-    SorterSort = 34,
-    Sort = 35,
-    Rewind = 36,
-    IfEmpty = 37,
-    SorterNext = 38,
-    Prev = 39,
-    Next = 40,
-    IdxLE = 41,
-    IdxGT = 42,
+    IfNoHope = 25,
+    NoConflict = 26,
+    NotFound = 27,
+    Found = 28,
+    SeekRowid = 29,
+    NotExists = 30,
+    Last = 31,
+    IfSizeBetween = 32,
+    SorterSort = 33,
+    Sort = 34,
+    Rewind = 35,
+    IfEmpty = 36,
+    SorterNext = 37,
+    Prev = 38,
+    Next = 39,
+    IdxLE = 40,
+    IdxGT = 41,
+    IdxLT = 42,
     Or = 43,
     And = 44,
-    IdxLT = 45,
-    IdxGE = 46,
+    IdxGE = 45,
+    IFindKey = 46,
     RowSetRead = 47,
     RowSetTest = 48,
     Program = 49,
@@ -175,60 +176,63 @@ pub enum RawOpcode {
     SorterData = 134,
     RowData = 135,
     Rowid = 136,
-    NullRow = 137,
-    SeekEnd = 138,
-    IdxInsert = 139,
-    SorterInsert = 140,
-    IdxDelete = 141,
-    DeferredSeek = 142,
-    IdxRowid = 143,
-    FinishSeek = 144,
-    Destroy = 145,
-    Clear = 146,
-    ResetSorter = 147,
-    CreateBtree = 148,
-    SqlExec = 149,
-    ParseSchema = 150,
-    LoadAnalysis = 151,
-    DropTable = 152,
-    DropIndex = 153,
+    Stale = 137,
+    NullRow = 138,
+    SeekEnd = 139,
+    IdxInsert = 140,
+    SorterInsert = 141,
+    IdxDelete = 142,
+    DeferredSeek = 143,
+    IdxRowid = 144,
+    FinishSeek = 145,
+    Destroy = 146,
+    DbLock = 147,
+    NoWriter = 148,
+    Clear = 149,
+    ResetSorter = 150,
+    CreateBtree = 151,
+    SqlExec = 152,
+    ParseSchema = 153,
     Real = 154,
-    DropTrigger = 155,
-    IntegrityCk = 156,
-    RowSetAdd = 157,
-    Param = 158,
-    FkCounter = 159,
-    MemMax = 160,
-    OffsetLimit = 161,
-    AggInverse = 162,
-    AggStep = 163,
-    AggStep1 = 164,
-    AggValue = 165,
-    AggFinal = 166,
-    Expire = 167,
-    CursorLock = 168,
-    CursorUnlock = 169,
-    TableLock = 170,
-    VBegin = 171,
-    VCreate = 172,
-    VDestroy = 173,
-    VOpen = 174,
-    VCheck = 175,
-    VInitIn = 176,
-    VColumn = 177,
-    VRename = 178,
-    Pagecount = 179,
-    MaxPgcnt = 180,
-    ClrSubtype = 181,
-    GetSubtype = 182,
-    SetSubtype = 183,
-    FilterAdd = 184,
-    Trace = 185,
-    CursorHint = 186,
-    ReleaseReg = 187,
-    Noop = 188,
-    Explain = 189,
-    Abortable = 190,
+    LoadAnalysis = 155,
+    DropTable = 156,
+    DropIndex = 157,
+    DropTrigger = 158,
+    IntegrityCk = 159,
+    RowSetAdd = 160,
+    Param = 161,
+    FkCounter = 162,
+    MemMax = 163,
+    OffsetLimit = 164,
+    AggInverse = 165,
+    AggStep = 166,
+    AggStep1 = 167,
+    AggValue = 168,
+    AggFinal = 169,
+    Expire = 170,
+    CursorLock = 171,
+    CursorUnlock = 172,
+    TableLock = 173,
+    VBegin = 174,
+    VCreate = 175,
+    VDestroy = 176,
+    VOpen = 177,
+    VCheck = 178,
+    VInitIn = 179,
+    VColumn = 180,
+    VRename = 181,
+    Pagecount = 182,
+    MaxPgcnt = 183,
+    ClrSubtype = 184,
+    GetSubtype = 185,
+    SetSubtype = 186,
+    FilterAdd = 187,
+    Trace = 188,
+    CursorHint = 189,
+    ReleaseReg = 190,
+    Noop = 191,
+    Explain = 192,
+    Abortable = 193,
 }
 
 /// P4 parameter type for instructions that need it
@@ -368,19 +372,23 @@ pub enum Insn {
         dest: i32,
     },
 
-    /// P4 is a pointer to a 64-bit integer value. Write that value into
-    /// register P2.
+    /// Write a 64-bit integer into register P2.
+    ///
+    /// The value is split across P1 (the low 32 bits) and P3 (the high 32
+    /// bits), as SQLite's `sqlite3VdbeAddInt64` does.
     Int64 {
-        /// The integer value to store (in P4)
+        /// The integer value to store (in P1 and P3)
         value: i64,
         /// Destination register
         dest: i32,
     },
 
-    /// P4 is a pointer to a 64-bit floating point value. Write that value into
-    /// register P2.
+    /// Write a 64-bit floating-point value into register P2.
+    ///
+    /// The value's bits are split across P1 (the low 32 bits) and P3 (the
+    /// high 32 bits), as SQLite's `sqlite3VdbeAddDouble` does.
     Real {
-        /// The floating-point value to store (in P4)
+        /// The floating-point value to store (in P1 and P3)
         value: f64,
         /// Destination register
         dest: i32,
@@ -1553,17 +1561,14 @@ pub enum Insn {
         key: i32,
     },
 
-    /// The content of P3 registers starting at register P2 form an unpacked
+    /// The content of P5 registers starting at register P2 form an unpacked
     /// index key. This opcode removes that entry from the index opened by
-    /// cursor P1.
+    /// cursor P1. (P3, an optional record to compare with, is 0.)
     ///
-    /// If P5 is not zero, then raise an SQLITE_CORRUPT_INDEX error if no
-    /// matching index entry is found. This happens when running an UPDATE or
-    /// DELETE statement and the index entry to be updated or deleted is not
-    /// found. For some uses of IdxDelete (example: the EXCEPT operator) it does
-    /// not matter that no matching entry is found. For those cases, P5 is zero.
-    /// Also, do not raise this (self-correcting and non-critical) error if in
-    /// writable_schema mode.
+    /// **The entry must exist.** When it doesn't, SQLite looks for a near
+    /// match through the `Index` object that its own code generator passes in
+    /// P4, before raising SQLITE_CORRUPT_INDEX. This crate can't supply that
+    /// object, so a missing key dereferences a NULL `Index` pointer.
     IdxDelete {
         /// Cursor number (index)
         cursor: i32,
@@ -2044,15 +2049,6 @@ pub enum Insn {
         key: i32,
         /// Number of key fields
         num_fields: i32,
-    },
-
-    /// If cursor P1 is not open or if P1 is set to a NULL row, then jump to
-    /// instruction P2. Otherwise, fall through.
-    IfNotOpen {
-        /// Cursor number
-        cursor: i32,
-        /// Jump target
-        target: i32,
     },
 
     /// If all columns in the current row of cursor P1 are NULL, then set
@@ -3334,7 +3330,6 @@ impl Insn {
             Insn::NotExists { .. } => RawOpcode::NotExists as u8,
             Insn::NoConflict { .. } => RawOpcode::NoConflict as u8,
             Insn::IfNoHope { .. } => RawOpcode::IfNoHope as u8,
-            Insn::IfNotOpen { .. } => RawOpcode::IfNotOpen as u8,
             Insn::IfNullRow { .. } => RawOpcode::IfNullRow as u8,
 
             // Index comparisons
@@ -3491,8 +3486,14 @@ impl Insn {
         match self {
             // Constants
             Insn::Integer { value, dest } => (*value, *dest, 0, 0),
-            Insn::Int64 { dest, .. } => (0, *dest, 0, 0),
-            Insn::Real { dest, .. } => (0, *dest, 0, 0),
+            Insn::Int64 { value, dest } => {
+                let (lo, hi) = split64(*value as u64);
+                (lo, *dest, hi, 0)
+            }
+            Insn::Real { value, dest } => {
+                let (lo, hi) = split64(value.to_bits());
+                (lo, *dest, hi, 0)
+            }
             Insn::String8 { dest, .. } => (0, *dest, 0, 0),
             Insn::Null { dest, count } => (0, *dest, dest + count - 1, 0),
 
@@ -3681,7 +3682,7 @@ impl Insn {
                 cursor,
                 key,
                 num_fields,
-            } => (*cursor, *key, *num_fields, 0),
+            } => (*cursor, *key, 0, *num_fields as u16),
             Insn::IdxRowid { cursor, dest } => (*cursor, *dest, 0, 0),
 
             // Init
@@ -3799,7 +3800,6 @@ impl Insn {
                 key,
                 num_fields,
             } => (*cursor, *target, *key, *num_fields as u16),
-            Insn::IfNotOpen { cursor, target } => (*cursor, *target, 0, 0),
             Insn::IfNullRow {
                 cursor,
                 target,
@@ -4113,8 +4113,6 @@ impl Insn {
     /// Get the P4 value if this instruction has one
     pub(crate) fn p4(&self) -> Option<InsnP4> {
         match self {
-            Insn::Int64 { value, .. } => Some(InsnP4::Int64(*value)),
-            Insn::Real { value, .. } => Some(InsnP4::Real(*value)),
             Insn::String8 { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
             Insn::HaltWithMessage { message, .. } => Some(InsnP4::String(message.clone())),
@@ -4240,7 +4238,6 @@ impl Insn {
             Insn::NotExists { .. } => "NotExists",
             Insn::NoConflict { .. } => "NoConflict",
             Insn::IfNoHope { .. } => "IfNoHope",
-            Insn::IfNotOpen { .. } => "IfNotOpen",
             Insn::IfNullRow { .. } => "IfNullRow",
 
             // Index comparisons
@@ -4394,9 +4391,12 @@ impl Insn {
 /// Internal P4 representation for instruction emission
 pub(crate) enum InsnP4 {
     Int(i32),
-    Int64(i64),
-    Real(f64),
     String(String),
+}
+
+/// Split 64 bits into (low 32, high 32), as SQLite's `LOWER32`/`UPPER32` do.
+fn split64(v: u64) -> (i32, i32) {
+    (v as u32 as i32, (v >> 32) as u32 as i32)
 }
 
 impl std::fmt::Display for Insn {
@@ -4411,7 +4411,7 @@ mod tests {
 
     #[test]
     fn test_raw_opcode_values() {
-        // SQLite 3.51.2 opcode values
+        // SQLite 3.55.0 opcode values (tests/constants_test.rs checks them all)
         assert_eq!(RawOpcode::Integer as u8, 72);
         assert_eq!(RawOpcode::Add as u8, 107);
         assert_eq!(RawOpcode::Halt as u8, 71);
