@@ -148,6 +148,54 @@ SQLITE_API int sqlite3_vdbe_op_operands(
 }
 
 /*
+** An Index with no columns, for the P4 of OP_IdxDelete. OP_IdxDelete reads
+** it only when the key is missing, to search for it once more if the index
+** has expression columns; with none, it reports SQLITE_CORRUPT_INDEX at
+** once. Static: P4_INDEX is never freed.
+*/
+SQLITE_API Index *sqlite3_vdbe_empty_index(void){
+  static Index sEmpty = { .zName = (char*)"ephemeral" };
+  return &sEmpty;
+}
+
+/*
+** Add an opcode whose P4 is a new KeyInfo (P4_KEYINFO; the program frees it).
+**
+** nKey key fields, then nExtra more fields (such as a rowid) that compare
+** only when the key fields are equal. aSortFlags[i] holds KEYINFO_ORDER_*
+** for key field i, and azColl[i] names its collating sequence (BINARY,
+** NOCASE, RTRIM, or one registered on the connection). Both have nKey
+** entries. BINARY is stored as NULL, as SQLite's code generator does.
+**
+** Returns the address, or -1 if a collating sequence is unknown (the op is
+** not added) or memory runs out.
+*/
+SQLITE_API int sqlite3_vdbe_add_op4_keyinfo(
+  Vdbe *p, int op, int p1, int p2, int p3,
+  int nKey, int nExtra, const unsigned char *aSortFlags,
+  const char *const *azColl
+){
+  sqlite3 *db = p->db;
+  KeyInfo *pKeyInfo;
+  int i;
+  if( nKey<0 || nExtra<0 || nKey+nExtra>0xffff ) return -1;
+  pKeyInfo = sqlite3KeyInfoAlloc(db, nKey, nExtra);
+  if( pKeyInfo==0 ) return -1;
+  for(i=0; i<nKey; i++){
+    pKeyInfo->aSortFlags[i] = aSortFlags[i];
+    if( sqlite3StrICmp(azColl[i], sqlite3StrBINARY)!=0 ){
+      CollSeq *pColl = sqlite3FindCollSeq(db, ENC(db), azColl[i], 0);
+      if( pColl==0 || pColl->xCmp==0 ){
+        sqlite3KeyInfoUnref(pKeyInfo);
+        return -1;
+      }
+      pKeyInfo->aColl[i] = pColl;
+    }
+  }
+  return sqlite3VdbeAddOp4(p, op, p1, p2, p3, (char*)pKeyInfo, P4_KEYINFO);
+}
+
+/*
 ** Get the current VDBE state.
 ** Returns: 0=INIT, 1=READY, 2=RUN, 3=HALT
 */

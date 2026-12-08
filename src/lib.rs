@@ -105,6 +105,7 @@ pub mod connection;
 pub mod error;
 pub mod ffi;
 pub mod insn;
+pub mod key_info;
 pub mod program;
 pub mod value;
 
@@ -118,6 +119,7 @@ pub mod opcode {
 pub use connection::Connection;
 pub use error::{Error, Result};
 pub use insn::{Affinity, CmpFlags, Insn, P4, RawOpcode};
+pub use key_info::{Collation, KeyField, KeyInfo};
 pub use program::{Address, InsnRecord, Program, ProgramBuilder, StepResult};
 pub use value::Value;
 
