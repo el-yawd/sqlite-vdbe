@@ -1508,6 +1508,15 @@ pub enum Insn {
     ///
     /// If P4 is NULL then all index fields have the affinity BLOB.
     ///
+    /// In this crate, `affinities` is that string: `affinities[n]` is applied
+    /// to register `start + n` (in place) before the record is built. It may
+    /// be shorter than `count`, and the remaining registers are used as they
+    /// are; an empty list means no affinity at all (P4 NULL). A list longer
+    /// than `count` is rejected by [`finish`] with [`Error::InvalidInsn`].
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::InvalidInsn`]: crate::Error::InvalidInsn
+    ///
     /// The meaning of P5 depends on whether or not the SQLITE_ENABLE_NULL_TRIM
     /// compile-time option is enabled:
     ///
@@ -1525,6 +1534,8 @@ pub enum Insn {
         count: i32,
         /// Destination register for record
         dest: i32,
+        /// Affinities applied to the first `affinities.len()` registers
+        affinities: Vec<Affinity>,
     },
 
     // =========================================================================
@@ -1830,16 +1841,20 @@ pub enum Insn {
         affinity: i32,
     },
 
-    /// Apply affinities to a range of P2 registers starting with P1.
+    /// Apply `affinities[n]` to register `start + n`, in place, the way a
+    /// column with that affinity converts a value stored in it.
     ///
-    /// P4 is a string that is P2 characters long. The N-th character of the
-    /// string indicates the column affinity that should be used for the N-th
-    /// memory cell in the range.
+    /// Emitted with P2 = `affinities.len()` and the affinity string in P4.
+    /// `affinities` must not be empty: [`finish`] rejects an empty list with
+    /// [`Error::InvalidInsn`].
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::InvalidInsn`]: crate::Error::InvalidInsn
     Affinity {
         /// First register
         start: i32,
-        /// Number of registers
-        count: i32,
+        /// One affinity per register, starting at `start`
+        affinities: Vec<Affinity>,
     },
 
     /// If register P1 holds an integer convert it to a real value.
@@ -3393,7 +3408,9 @@ impl Insn {
                 rowid,
             } => (*cursor, *data, *rowid, 0),
             Insn::Delete { cursor } => (*cursor, 0, 0, 0),
-            Insn::MakeRecord { start, count, dest } => (*start, *count, *dest, 0),
+            Insn::MakeRecord {
+                start, count, dest, ..
+            } => (*start, *count, *dest, 0),
 
             // Index operations
             Insn::IdxInsert { cursor, key } => (*cursor, *key, 0, 0),
@@ -3453,7 +3470,7 @@ impl Insn {
 
             // Type operations
             Insn::Cast { src, affinity } => (*src, *affinity, 0, 0),
-            Insn::Affinity { start, count } => (*start, *count, 0, 0),
+            Insn::Affinity { start, affinities } => (*start, affinities.len() as i32, 0, 0),
             Insn::RealAffinity { src } => (*src, 0, 0, 0),
             Insn::IsType {
                 cursor,
@@ -3780,6 +3797,10 @@ impl Insn {
                 Some(InsnP4::Int(*key_count))
             }
             Insn::RowSetTest { set_num, .. } => Some(InsnP4::Int(*set_num)),
+            Insn::Affinity { affinities, .. } => Some(InsnP4::String(affinity_string(affinities))),
+            Insn::MakeRecord { affinities, .. } if !affinities.is_empty() => {
+                Some(InsnP4::String(affinity_string(affinities)))
+            }
             Insn::String { value, .. } => Some(InsnP4::String(value.clone())),
             Insn::HaltWithMessage { message, .. } => Some(InsnP4::String(message.clone())),
             Insn::Raw { p4: P4::Int(i), .. } => Some(InsnP4::Int(*i)),
@@ -4038,7 +4059,6 @@ impl Insn {
     /// it dereferences a NULL pointer, so `ProgramBuilder::finish` rejects it.
     pub fn unsupported(&self) -> Option<&'static str> {
         match self {
-            Insn::Affinity { .. } => Some("an affinity string"),
             Insn::Compare { .. } | Insn::SorterOpen { .. } => Some("a KeyInfo"),
             Insn::Function { .. }
             | Insn::PureFunc { .. }
@@ -4050,6 +4070,31 @@ impl Insn {
             _ => None,
         }
     }
+
+    /// Why this instruction is malformed, if it is. [`finish`] rejects it
+    /// with [`Error::InvalidInsn`] instead of letting SQLite read out of
+    /// bounds.
+    ///
+    /// [`finish`]: crate::ProgramBuilder::finish
+    /// [`Error::InvalidInsn`]: crate::Error::InvalidInsn
+    pub fn invalid(&self) -> Option<&'static str> {
+        match self {
+            Insn::Affinity { affinities, .. } if affinities.is_empty() => {
+                Some("needs at least one affinity")
+            }
+            Insn::MakeRecord {
+                count, affinities, ..
+            } if affinities.len() > (*count).max(0) as usize => {
+                Some("has more affinities than registers")
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The affinity string SQLite expects in P4: one character per affinity.
+fn affinity_string(affinities: &[Affinity]) -> String {
+    affinities.iter().map(|a| a.code() as char).collect()
 }
 
 /// Internal P4 representation for instruction emission

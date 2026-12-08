@@ -37,6 +37,15 @@ pub enum Error {
         /// What SQLite needs that the crate can't supply
         needs: &'static str,
     },
+    /// A malformed instruction, such as an `Affinity` with no affinities,
+    /// that SQLite would read out of bounds. Returned by
+    /// `ProgramBuilder::finish`.
+    InvalidInsn {
+        /// The instruction's name
+        insn: &'static str,
+        /// What is wrong with it
+        reason: &'static str,
+    },
 }
 
 impl Error {
@@ -116,6 +125,7 @@ impl fmt::Display for Error {
             Error::Unsupported { insn, needs } => {
                 write!(f, "{insn} is not supported yet: it needs {needs} in P4")
             }
+            Error::InvalidInsn { insn, reason } => write!(f, "invalid {insn}: it {reason}"),
         }
     }
 }
