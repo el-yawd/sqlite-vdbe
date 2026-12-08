@@ -1108,6 +1108,35 @@ pub enum Insn {
         num_columns: i32,
     },
 
+    /// Open cursor `cursor` read-only on the index b-tree at `root_page`
+    /// (an index of a table, as listed in `sqlite_schema`), ordered by
+    /// `key_info`: the index's columns with their collations and ASC/DESC,
+    /// plus one extra field for the rowid (`KeyInfo::with_extra(1)`).
+    ///
+    /// Emitted as `OpenRead` with the KeyInfo in P4.
+    OpenReadIndex {
+        /// Cursor number
+        cursor: i32,
+        /// Root page of the index
+        root_page: i32,
+        /// Database index (0=main, 1=temp)
+        db_num: i32,
+        /// How the index orders its entries
+        key_info: KeyInfo,
+    },
+
+    /// Like [`Insn::OpenReadIndex`], read/write. Emitted as `OpenWrite`.
+    OpenWriteIndex {
+        /// Cursor number
+        cursor: i32,
+        /// Root page of the index
+        root_page: i32,
+        /// Database index (0=main, 1=temp)
+        db_num: i32,
+        /// How the index orders its entries
+        key_info: KeyInfo,
+    },
+
     /// Open a new cursor P1 to a transient table. The cursor is always opened
     /// read/write even if the main database is read-only. The ephemeral table
     /// is deleted automatically when the cursor is closed.
@@ -2935,25 +2964,19 @@ pub enum Insn {
     // =========================================================================
     // Cursor Operations (Advanced)
     // =========================================================================
-    /// Reopen an index cursor if it's on a different index.
+    /// Like [`Insn::OpenReadIndex`], but if `cursor` is already open on the
+    /// index at `root_page`, only reset it instead of reopening.
     ///
-    /// If cursor P1 is open on an index with root page P2, clear the cursor
-    /// and fall through. Otherwise, close and reopen the cursor on the new
-    /// index.
-    ///
-    /// This is an optimization to avoid closing and reopening cursors
-    /// unnecessarily.
-    ///
-    /// Note: P4 (KeyInfo) must be set separately.
+    /// Emitted with P2 = `root_page`, P3 = `db_num`, P4 the KeyInfo.
     ReopenIdx {
         /// Cursor number
         cursor: i32,
-        /// Root page number
-        root: i32,
-        /// Database number
+        /// Root page of the index
+        root_page: i32,
+        /// Database index (0=main, 1=temp)
         db_num: i32,
-        /// Flags (OPFLAG_SEEKEQ)
-        flags: u16,
+        /// How the index orders its entries (its columns, then the rowid)
+        key_info: KeyInfo,
     },
 
     /// Provide a hint to the cursor about expected access patterns.
@@ -3076,6 +3099,8 @@ impl Insn {
 
             Insn::OpenRead { .. } => RawOpcode::OpenRead as u8,
             Insn::OpenWrite { .. } => RawOpcode::OpenWrite as u8,
+            Insn::OpenReadIndex { .. } => RawOpcode::OpenRead as u8,
+            Insn::OpenWriteIndex { .. } => RawOpcode::OpenWrite as u8,
             Insn::OpenEphemeral { .. } => RawOpcode::OpenEphemeral as u8,
             Insn::OpenEphemeralIndex { .. } => RawOpcode::OpenEphemeral as u8,
             Insn::Close { .. } => RawOpcode::Close as u8,
@@ -3409,6 +3434,18 @@ impl Insn {
                 ..
             } => (*cursor, *root_page, *db_num, 0),
             Insn::OpenWrite {
+                cursor,
+                root_page,
+                db_num,
+                ..
+            } => (*cursor, *root_page, *db_num, 0),
+            Insn::OpenReadIndex {
+                cursor,
+                root_page,
+                db_num,
+                ..
+            }
+            | Insn::OpenWriteIndex {
                 cursor,
                 root_page,
                 db_num,
@@ -3802,10 +3839,10 @@ impl Insn {
             // Advanced cursor
             Insn::ReopenIdx {
                 cursor,
-                root,
+                root_page,
                 db_num,
-                flags,
-            } => (*cursor, *root, *db_num, *flags),
+                ..
+            } => (*cursor, *root_page, *db_num, 0),
             Insn::CursorHint { cursor } => (*cursor, 0, 0, 0),
 
             // Table locking
@@ -3845,7 +3882,10 @@ impl Insn {
             Insn::OpenEphemeralIndex { key_info, .. }
             | Insn::OpenAutoindex { key_info, .. }
             | Insn::SorterOpen { key_info, .. }
-            | Insn::Compare { key_info, .. } => Some(InsnP4::KeyInfo(key_info.clone())),
+            | Insn::Compare { key_info, .. }
+            | Insn::OpenReadIndex { key_info, .. }
+            | Insn::OpenWriteIndex { key_info, .. }
+            | Insn::ReopenIdx { key_info, .. } => Some(InsnP4::KeyInfo(key_info.clone())),
             Insn::IdxDelete { .. } => Some(InsnP4::EmptyIndex),
             Insn::IfSizeBetween { upper, .. } => Some(InsnP4::Int(*upper)),
             Insn::OpenRead { num_columns, .. } | Insn::OpenWrite { num_columns, .. } => {
@@ -3922,6 +3962,8 @@ impl Insn {
             Insn::ResultRow { .. } => "ResultRow",
             Insn::OpenRead { .. } => "OpenRead",
             Insn::OpenWrite { .. } => "OpenWrite",
+            Insn::OpenReadIndex { .. } => "OpenRead",
+            Insn::OpenWriteIndex { .. } => "OpenWrite",
             Insn::OpenEphemeral { .. } => "OpenEphemeral",
             Insn::OpenEphemeralIndex { .. } => "OpenEphemeral",
             Insn::Close { .. } => "Close",

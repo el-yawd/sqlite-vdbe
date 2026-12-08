@@ -35,6 +35,117 @@ fn variable_parameters_outside_sqlites_range_are_rejected() {
     }
 }
 
+fn cursor_error(setup: Vec<Insn>, insn: Insn) -> Option<(&'static str, &'static str)> {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let mut b = conn.new_program().unwrap();
+    b.alloc_registers(4);
+    b.alloc_cursor();
+    b.alloc_cursor();
+    for i in setup {
+        b.add(i);
+    }
+    b.add(insn);
+    b.add(Insn::Halt);
+    match b.finish(0) {
+        Ok(_) => None,
+        Err(Error::InvalidInsn { insn, reason }) => Some((insn, reason)),
+        Err(e) => panic!("unexpected {e}"),
+    }
+}
+
+#[test]
+fn cursor_misuse_is_rejected() {
+    let column = |column| Insn::Column {
+        cursor: 0,
+        column,
+        dest: 1,
+    };
+    let ephemeral = |num_columns| Insn::OpenEphemeral {
+        cursor: 0,
+        num_columns,
+    };
+    let past = Some(("Column", "reads past the columns its cursor is opened with"));
+    assert_eq!(cursor_error(vec![ephemeral(2)], column(1)), None);
+    assert_eq!(cursor_error(vec![ephemeral(2)], column(2)), past);
+    assert_eq!(cursor_error(vec![ephemeral(2)], column(-1)), past);
+    // Reopened with more columns: the most columns count.
+    assert_eq!(
+        cursor_error(vec![ephemeral(1), ephemeral(3)], column(2)),
+        None
+    );
+    assert_eq!(
+        cursor_error(vec![], column(0)),
+        Some(("Column", "reads from a cursor that is never opened"))
+    );
+    assert_eq!(
+        cursor_error(
+            vec![Insn::SorterOpen {
+                cursor: 0,
+                key_info: sqlite_vdbe::KeyInfo::new(1),
+            }],
+            column(0)
+        ),
+        Some((
+            "Column",
+            "reads from a sorter cursor (read SorterData through OpenPseudo)"
+        ))
+    );
+    let dup = Insn::OpenDup {
+        cursor: 1,
+        orig_cursor: 0,
+    };
+    assert_eq!(cursor_error(vec![ephemeral(1)], dup.clone()), None);
+    assert_eq!(
+        cursor_error(
+            vec![Insn::OpenPseudo {
+                cursor: 0,
+                content: 1,
+                num_columns: 1
+            }],
+            dup.clone()
+        ),
+        Some((
+            "OpenDup",
+            "duplicates a cursor not opened as an ephemeral table or index"
+        ))
+    );
+    // A Column on the duplicate has the original's columns.
+    assert_eq!(
+        cursor_error(
+            vec![ephemeral(2), dup],
+            Insn::Column {
+                cursor: 1,
+                column: 1,
+                dest: 1
+            }
+        ),
+        None
+    );
+}
+
+#[test]
+fn cursors_opened_by_raw_ops_are_not_checked() {
+    let raw_open = Insn::Raw {
+        opcode: sqlite_vdbe::RawOpcode::OpenEphemeral,
+        p1: 0,
+        p2: 1,
+        p3: 0,
+        p4: sqlite_vdbe::P4::None,
+        p5: 0,
+    };
+    assert_eq!(
+        cursor_error(
+            vec![raw_open],
+            Insn::Column {
+                cursor: 0,
+                column: 0,
+                dest: 1
+            }
+        ),
+        None
+    );
+}
+
 #[test]
 fn malformed_instructions_are_rejected() {
     let cases = [
