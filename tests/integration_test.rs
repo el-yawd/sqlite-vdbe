@@ -4726,8 +4726,8 @@ fn test_journal_mode() {
     });
     builder.add(Insn::JournalMode {
         db_num: 0,
-        target: 0,
         dest: r1,
+        mode: -1, // PAGER_JOURNALMODE_QUERY
     });
     builder.add(Insn::ResultRow {
         start: r1,
@@ -4738,8 +4738,7 @@ fn test_journal_mode() {
     let mut program = builder.finish(1).expect("Failed to finish program");
     assert_eq!(program.step().unwrap(), StepResult::Row);
     // In-memory database uses "memory" journal mode
-    let mode = program.column_text(0);
-    assert!(mode.is_some());
+    assert_eq!(program.column_text(0), Some("memory"));
 }
 
 // ============================================================================
