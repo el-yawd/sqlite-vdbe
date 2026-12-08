@@ -85,8 +85,14 @@ Insn::Halt
 Insn::ResultRow { start: r1, count: 3 }
 
 // Comparisons
-Insn::Eq { lhs: r1, rhs: r2, target: addr }
-Insn::Lt { lhs: r1, rhs: r2, target: addr }
+Insn::Eq { lhs: r1, rhs: r2, target: addr, flags: CmpFlags::default() }
+// Like SQL's `<`: numeric affinity, and jump if either operand is NULL
+Insn::Lt {
+    lhs: r1,
+    rhs: r2,
+    target: addr,
+    flags: CmpFlags::new().with_affinity(Affinity::Numeric).jump_if_null(),
+}
 ```
 
 ### Forward Jumps

@@ -6,7 +6,7 @@
 //! - Error handling
 //! - Fuzzing with random programs
 
-use sqlite_vdbe::{Connection, Insn, StepResult, Value, ffi};
+use sqlite_vdbe::{CmpFlags, Connection, Insn, StepResult, Value, ffi};
 
 // ============================================================================
 // Basic Instruction Tests
@@ -320,6 +320,7 @@ fn test_comparison_eq() {
         lhs: r1,
         rhs: r2,
         target: 0,
+        flags: CmpFlags::default(),
     });
     let goto_addr = builder.add(Insn::Goto { target: 0 });
 
@@ -1382,6 +1383,7 @@ fn test_all_comparisons() {
                 lhs: r1,
                 rhs: r2,
                 target: 0,
+                flags: CmpFlags::default(),
             });
             let skip = builder.add(Insn::Goto { target: 0 });
             builder.jump_here(eq_addr);
@@ -1426,6 +1428,7 @@ fn test_all_comparisons() {
                 lhs: r1,
                 rhs: r2,
                 target: 0,
+                flags: CmpFlags::default(),
             });
             let skip = builder.add(Insn::Goto { target: 0 });
             builder.jump_here(ne_addr);
@@ -1470,6 +1473,7 @@ fn test_all_comparisons() {
                 lhs: r1,
                 rhs: r2,
                 target: 0,
+                flags: CmpFlags::default(),
             });
             let skip = builder.add(Insn::Goto { target: 0 });
             builder.jump_here(lt_addr);
@@ -1514,6 +1518,7 @@ fn test_all_comparisons() {
                 lhs: r1,
                 rhs: r2,
                 target: 0,
+                flags: CmpFlags::default(),
             });
             let skip = builder.add(Insn::Goto { target: 0 });
             builder.jump_here(le_addr);
@@ -1558,6 +1563,7 @@ fn test_all_comparisons() {
                 lhs: r1,
                 rhs: r2,
                 target: 0,
+                flags: CmpFlags::default(),
             });
             let skip = builder.add(Insn::Goto { target: 0 });
             builder.jump_here(gt_addr);
@@ -1602,6 +1608,7 @@ fn test_all_comparisons() {
                 lhs: r1,
                 rhs: r2,
                 target: 0,
+                flags: CmpFlags::default(),
             });
             let skip = builder.add(Insn::Goto { target: 0 });
             builder.jump_here(ge_addr);
@@ -1670,6 +1677,7 @@ fn test_comparison_equal_values() {
         lhs: r1,
         rhs: r2,
         target: 0,
+        flags: CmpFlags::default(),
     });
     let eq_skip = builder.add(Insn::Goto { target: 0 });
     builder.jump_here(eq_addr);
@@ -1684,6 +1692,7 @@ fn test_comparison_equal_values() {
         lhs: r1,
         rhs: r2,
         target: 0,
+        flags: CmpFlags::default(),
     });
     let le_skip = builder.add(Insn::Goto { target: 0 });
     builder.jump_here(le_addr);
@@ -1698,6 +1707,7 @@ fn test_comparison_equal_values() {
         lhs: r1,
         rhs: r2,
         target: 0,
+        flags: CmpFlags::default(),
     });
     let ge_skip = builder.add(Insn::Goto { target: 0 });
     builder.jump_here(ge_addr);
@@ -2294,6 +2304,7 @@ fn test_factorial_5() {
         lhs: r_n,
         rhs: r_one,
         target: loop_start.raw(),
+        flags: CmpFlags::default(),
     });
 
     builder.add(Insn::ResultRow {
@@ -2567,31 +2578,37 @@ fn test_fuzz_control_flow() {
                 lhs: r1,
                 rhs: r_cmp,
                 target: 0,
+                flags: CmpFlags::default(),
             }),
             1 => builder.add(Insn::Ne {
                 lhs: r1,
                 rhs: r_cmp,
                 target: 0,
+                flags: CmpFlags::default(),
             }),
             2 => builder.add(Insn::Lt {
                 lhs: r1,
                 rhs: r_cmp,
                 target: 0,
+                flags: CmpFlags::default(),
             }),
             3 => builder.add(Insn::Le {
                 lhs: r1,
                 rhs: r_cmp,
                 target: 0,
+                flags: CmpFlags::default(),
             }),
             4 => builder.add(Insn::Gt {
                 lhs: r1,
                 rhs: r_cmp,
                 target: 0,
+                flags: CmpFlags::default(),
             }),
             _ => builder.add(Insn::Ge {
                 lhs: r1,
                 rhs: r_cmp,
                 target: 0,
+                flags: CmpFlags::default(),
             }),
         };
 
@@ -2813,6 +2830,7 @@ fn test_many_result_rows() {
         lhs: r_counter,
         rhs: r_limit,
         target: loop_start.raw(),
+        flags: CmpFlags::default(),
     });
 
     builder.add(Insn::Halt);
