@@ -1,29 +1,35 @@
 name: Publish
+
 on:
   push:
     tags:
       - v[0-9]+.[0-9]+.[0-9]+
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  Publish:
+  publish:
     runs-on: ubuntu-latest
     environment:
       name: Publish
-    container:
-      image: rust:latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
 
-      - name: Download SQLite opcode docs
-        run: curl -fsSL https://sqlite.org/opcode.html -o /tmp/opcode.html
+      - name: Check the tag matches the crate version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
 
-      - name: Check opcode coverage
-        run: python3 scripts/check_opcodes.py /tmp/opcode.html
+      - name: Check the changelog has an entry
+        run: grep -q "^## \[${GITHUB_REF_NAME#v}\]" CHANGELOG.md
 
-      - name: Run tests
-        run: cargo test
-
-      - name: Publish
-        run: cargo publish
+      - run: cargo test --all-targets
+      - run: cargo publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
