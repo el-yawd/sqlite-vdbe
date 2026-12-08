@@ -144,6 +144,14 @@ pub struct ProgramBuilder {
     deferred_error: Option<Error>,
     /// Cursors opened on an index (with a KeyInfo).
     index_cursors: std::collections::HashSet<i32>,
+    /// How each cursor is opened by the `Insn`s added (see `check_cursors`).
+    cursor_opens: std::collections::HashMap<i32, CursorOpen>,
+    /// `OpenDup`s added: (new cursor, original cursor).
+    cursor_dups: Vec<(i32, i32)>,
+    /// The addresses of the open instructions above.
+    tracked_open_addrs: std::collections::HashSet<i32>,
+    /// `Column`s added: (cursor, column).
+    column_reads: Vec<(i32, i32)>,
     /// The aggregate (lowercase name, argument count) each accumulator
     /// register belongs to.
     accumulators: std::collections::HashMap<i32, (String, i32)>,
@@ -170,6 +178,10 @@ impl ProgramBuilder {
             record_addrs: Vec::new(),
             deferred_error: None,
             index_cursors: std::collections::HashSet::new(),
+            cursor_opens: std::collections::HashMap::new(),
+            cursor_dups: Vec::new(),
+            tracked_open_addrs: std::collections::HashSet::new(),
+            column_reads: Vec::new(),
             accumulators: std::collections::HashMap::new(),
             _marker: PhantomData,
         })
@@ -294,6 +306,7 @@ impl ProgramBuilder {
         {
             self.index_cursors.insert(*cursor);
         }
+        self.track_cursors(&insn);
         let mut opcode = insn.raw_opcode() as i32;
         let (mut p1, p2, p3, p5) = insn.operands();
         let mut name = insn.name().to_string();
@@ -733,6 +746,152 @@ impl ProgramBuilder {
         (rc == ffi::SQLITE_OK).then_some((opcode, p1, p2, p3, p5))
     }
 
+    /// Note how `insn` opens or reads a cursor, for `check_cursors`.
+    fn track_cursors(&mut self, insn: &Insn) {
+        let table = |columns: i32, ephemeral: bool| CursorOpen {
+            columns: Some(columns),
+            ephemeral,
+        };
+        let open = match insn {
+            Insn::OpenRead {
+                cursor,
+                num_columns,
+                ..
+            }
+            | Insn::OpenWrite {
+                cursor,
+                num_columns,
+                ..
+            }
+            | Insn::OpenPseudo {
+                cursor,
+                num_columns,
+                ..
+            } => Some((*cursor, table(*num_columns, false))),
+            Insn::OpenEphemeral {
+                cursor,
+                num_columns,
+            } => Some((*cursor, table(*num_columns, true))),
+            Insn::OpenReadIndex {
+                cursor, key_info, ..
+            }
+            | Insn::OpenWriteIndex {
+                cursor, key_info, ..
+            }
+            | Insn::ReopenIdx {
+                cursor, key_info, ..
+            } => Some((*cursor, table(key_info.num_columns(), false))),
+            Insn::OpenEphemeralIndex { cursor, key_info }
+            | Insn::OpenAutoindex { cursor, key_info } => {
+                Some((*cursor, table(key_info.num_columns(), true)))
+            }
+            Insn::SorterOpen { cursor, .. } => Some((
+                *cursor,
+                CursorOpen {
+                    columns: None,
+                    ephemeral: false,
+                },
+            )),
+            Insn::OpenDup {
+                cursor,
+                orig_cursor,
+            } => {
+                self.cursor_dups.push((*cursor, *orig_cursor));
+                self.tracked_open_addrs
+                    .insert(unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) });
+                None
+            }
+            Insn::Column { cursor, column, .. } => {
+                self.column_reads.push((*cursor, *column));
+                None
+            }
+            _ => None,
+        };
+        if let Some((cursor, open)) = open {
+            self.tracked_open_addrs
+                .insert(unsafe { ffi::sqlite3VdbeCurrentAddr(self.raw) });
+            let merged = match self.cursor_opens.remove(&cursor) {
+                Some(prev) => prev.merge(open),
+                None => open,
+            };
+            self.cursor_opens.insert(cursor, merged);
+        }
+    }
+
+    /// SQLite trusts the cursor operands it is given:
+    /// - `Column` on a cursor never opened dereferences NULL; past the
+    ///   column count the cursor was opened with, it writes out of bounds;
+    ///   on a sorter (no b-tree), it reads the sorter as one.
+    /// - `OpenDup` copies the private b-tree of an ephemeral cursor; on any
+    ///   other cursor there is none (NULL).
+    ///
+    /// Cursors also opened by ops the builder did not see (`Insn::Raw`, the
+    /// `add_op*` methods) are not checked.
+    fn check_cursors(&self) -> Result<()> {
+        let n_ops = unsafe { ffi::sqlite3_vdbe_op_count(self.raw) };
+        let opens = [
+            RawOpcode::OpenRead,
+            RawOpcode::OpenWrite,
+            RawOpcode::OpenEphemeral,
+            RawOpcode::OpenAutoindex,
+            RawOpcode::OpenDup,
+            RawOpcode::OpenPseudo,
+            RawOpcode::SorterOpen,
+            RawOpcode::ReopenIdx,
+        ]
+        .map(|o| o as i32);
+        let untracked: std::collections::HashSet<i32> = (0..n_ops)
+            .filter(|a| !self.tracked_open_addrs.contains(a))
+            .filter_map(|a| self.op_at(a))
+            .filter(|op| opens.contains(&op.0))
+            .map(|op| op.1)
+            .collect();
+        let invalid = |insn, reason| Err(Error::InvalidInsn { insn, reason });
+
+        let mut opened = self.cursor_opens.clone();
+        for &(cursor, orig) in &self.cursor_dups {
+            if untracked.contains(&orig) {
+                continue;
+            }
+            match self.cursor_opens.get(&orig) {
+                Some(o) if o.ephemeral => {
+                    let merged = match opened.remove(&cursor) {
+                        Some(prev) => prev.merge(*o),
+                        None => *o,
+                    };
+                    opened.insert(cursor, merged);
+                }
+                _ => {
+                    return invalid(
+                        "OpenDup",
+                        "duplicates a cursor not opened as an ephemeral table or index",
+                    );
+                }
+            }
+        }
+        for &(cursor, column) in &self.column_reads {
+            if untracked.contains(&cursor) {
+                continue;
+            }
+            match opened.get(&cursor) {
+                None => return invalid("Column", "reads from a cursor that is never opened"),
+                Some(CursorOpen { columns: None, .. }) => {
+                    return invalid(
+                        "Column",
+                        "reads from a sorter cursor (read SorterData through OpenPseudo)",
+                    );
+                }
+                Some(CursorOpen {
+                    columns: Some(n), ..
+                }) if column < 0 || column >= *n => {
+                    return invalid("Column", "reads past the columns its cursor is opened with");
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// SQLite reads the op after a `SeekScan` as its `SeekGE`, and compares
     /// with that cursor's KeyInfo. Check it is a `SeekGE` on an index cursor.
     fn check_seek_scans(&self) -> Result<()> {
@@ -795,6 +954,7 @@ impl ProgramBuilder {
             return Err(e);
         }
         self.check_seek_scans()?;
+        self.check_cursors()?;
         unsafe {
             // SQLite leaves registers undefined (MEM_Undefined), not NULL, until
             // they are written, and reading one reads garbage. Like SQLite's own
@@ -1291,6 +1451,27 @@ fn opcode_name(opcode: i32) -> String {
     unsafe { std::ffi::CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned()
+}
+
+/// How the `Insn`s added open one cursor (merged over every open of it).
+#[derive(Clone, Copy, Debug)]
+struct CursorOpen {
+    /// The most columns any open gives it; `None` if only a sorter.
+    columns: Option<i32>,
+    /// Every open is of an ephemeral table or index (so `OpenDup` works).
+    ephemeral: bool,
+}
+
+impl CursorOpen {
+    fn merge(self, other: CursorOpen) -> CursorOpen {
+        CursorOpen {
+            columns: match (self.columns, other.columns) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            },
+            ephemeral: self.ephemeral && other.ephemeral,
+        }
+    }
 }
 
 /// The collating sequence's name as a C string.

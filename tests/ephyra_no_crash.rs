@@ -16,6 +16,14 @@ const CASE_ENV: &str = "SQLITE_VDBE_CRASH_CASE";
 /// The instructions under test, by name.
 const KINDS: &[&str] = &[
     "Affinity",
+    // Column past the 1 column of an ephemeral table with a row.
+    "ColumnPast",
+    // Column on cursor 0, never opened.
+    "ColumnUnopened",
+    // Column on a sorted sorter.
+    "ColumnSorter",
+    // OpenDup of a pseudo cursor (not ephemeral).
+    "OpenDup",
     // A parameter number outside SQLite's range.
     "Variable",
     "OpenAutoindex",
@@ -96,11 +104,12 @@ fn insn(c: &Case) -> Insn {
             dest: d,
             pseudo_cursor: None,
         },
+        // On sqlite_schema (a table b-tree), as an index.
         "ReopenIdx" => Insn::ReopenIdx {
             cursor: 0,
-            root: 1,
+            root_page: 1,
             db_num: 0,
-            flags: 0,
+            key_info: KeyInfo::new(1).with_extra(1),
         },
         // `max` and `min` read a CollSeq from the instruction before.
         "Function" => Insn::Function {
@@ -144,6 +153,15 @@ fn insn(c: &Case) -> Insn {
             key: a,
             num_fields: 1,
         },
+        "ColumnPast" | "ColumnUnopened" | "ColumnSorter" => Insn::Column {
+            cursor: 0,
+            column: if KINDS[c.kind] == "ColumnPast" { a } else { 0 },
+            dest: d,
+        },
+        "OpenDup" => Insn::OpenDup {
+            cursor: 1,
+            orig_cursor: 0,
+        },
         k => unreachable!("{k}"),
     }
 }
@@ -155,6 +173,70 @@ fn run_case(c: &Case) {
     b.alloc_registers(8);
     b.alloc_cursor();
     b.add(Insn::Integer { value: 1, dest: 1 });
+    // A one-column record in register 2.
+    let record = |b: &mut sqlite_vdbe::ProgramBuilder| {
+        b.add(Insn::MakeRecord {
+            start: 1,
+            count: 1,
+            dest: 2,
+            affinities: vec![],
+        });
+    };
+    let end = b.make_label();
+    match KINDS[c.kind] {
+        "ColumnPast" => {
+            b.add(Insn::OpenEphemeral {
+                cursor: 0,
+                num_columns: 1,
+            });
+            record(&mut b);
+            b.add(Insn::NewRowid {
+                cursor: 0,
+                dest: 3,
+                prev_rowid: 0,
+            });
+            b.add(Insn::Insert {
+                cursor: 0,
+                data: 2,
+                rowid: 3,
+            });
+            b.add(Insn::Rewind {
+                cursor: 0,
+                target: end,
+            });
+        }
+        "ColumnSorter" => {
+            b.add(Insn::SorterOpen {
+                cursor: 0,
+                key_info: KeyInfo::new(1),
+            });
+            record(&mut b);
+            b.add(Insn::SorterInsert { cursor: 0, key: 2 });
+            b.add(Insn::SorterSort {
+                cursor: 0,
+                target: end,
+            });
+        }
+        "OpenDup" => {
+            b.alloc_cursor();
+            b.add(Insn::OpenPseudo {
+                cursor: 0,
+                content: 2,
+                num_columns: 1,
+            });
+        }
+        _ => {}
+    }
+    if ["ColumnPast", "ColumnUnopened", "ColumnSorter", "OpenDup"].contains(&KINDS[c.kind]) {
+        b.add(insn(c));
+        b.resolve_label(end);
+        b.add(Insn::Halt);
+        if let Ok(mut p) = b.finish(0) {
+            let _ = p.step();
+        }
+        return;
+    }
+    b.resolve_label(end);
     if KINDS[c.kind] == "SorterData" {
         let sorter = b.alloc_cursor();
         let end = b.make_label();
