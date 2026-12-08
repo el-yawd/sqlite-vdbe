@@ -20,20 +20,39 @@
 ** Returns a new Vdbe pointer on success, or NULL on allocation failure.
 */
 SQLITE_API Vdbe *sqlite3_vdbe_create(sqlite3 *db){
-  Parse sParse;
+  Parse *pParse;
   Vdbe *p;
 
   if( db==0 ) return 0;
 
-  memset(&sParse, 0, sizeof(sParse));
-  sParse.db = db;
+  /* The Parse context stays attached (p->pParse) for as long as the program
+  ** is being built. SQLite reaches it through v->pParse when the opcode
+  ** array grows (growOpArray), when labels are made and resolved, and when
+  ** jump labels are patched in sqlite3VdbeMakeReady (resolveP2Values). It is
+  ** freed by sqlite3_vdbe_make_ready() or sqlite3_vdbe_release_parse(). */
+  pParse = sqlite3DbMallocZero(db, sizeof(Parse));
+  if( pParse==0 ) return 0;
+  pParse->db = db;
 
-  p = sqlite3VdbeCreate(&sParse);
-  if( p ){
-    /* Detach from Parse since we're managing directly */
-    p->pParse = 0;
+  p = sqlite3VdbeCreate(pParse);
+  if( p==0 ){
+    sqlite3DbFree(db, pParse);
+    return 0;
   }
   return p;
+}
+
+/*
+** Free the Parse context created by sqlite3_vdbe_create(), if it is still
+** attached. Safe to call more than once.
+*/
+SQLITE_API void sqlite3_vdbe_release_parse(Vdbe *p){
+  Parse *pParse;
+  if( p==0 || p->pParse==0 ) return;
+  pParse = p->pParse;
+  p->pParse = 0;
+  sqlite3DbFree(p->db, pParse->aLabel);
+  sqlite3DbFree(p->db, pParse);
 }
 
 /*
@@ -46,20 +65,17 @@ SQLITE_API Vdbe *sqlite3_vdbe_create(sqlite3 *db){
 ** sqlite3_step() is called.
 */
 SQLITE_API void sqlite3_vdbe_make_ready(Vdbe *p, int nMem, int nCursor){
-  Parse sParse;
+  Parse *pParse;
 
-  if( p==0 ) return;
+  if( p==0 || p->pParse==0 ) return;
 
-  memset(&sParse, 0, sizeof(sParse));
-  sParse.db = p->db;
-  sParse.pVdbe = p;
-  sParse.nMem = nMem;
-  sParse.nTab = nCursor;
-  sParse.nMaxArg = 0;
+  pParse = p->pParse;
+  pParse->nMem = nMem;
+  pParse->nTab = nCursor;
+  pParse->nMaxArg = 0;
 
-  p->pParse = &sParse;
-  sqlite3VdbeMakeReady(p, &sParse);
-  p->pParse = 0;
+  sqlite3VdbeMakeReady(p, pParse);
+  sqlite3_vdbe_release_parse(p);
 }
 
 /*
@@ -162,30 +178,18 @@ SQLITE_API int sqlite3_vdbe_cursor_count(Vdbe *p){
 ** Create a label for forward jumps.
 ** Labels are negative numbers that get resolved later.
 **
-** Note: This requires a Parse context, so we create a temporary one.
+** Labels live in the Parse context attached by sqlite3_vdbe_create().
 */
 SQLITE_API int sqlite3_vdbe_make_label(Vdbe *p){
-  Parse sParse;
-  int label;
-
-  if( p==0 ) return 0;
-
-  memset(&sParse, 0, sizeof(sParse));
-  sParse.db = p->db;
-  sParse.pVdbe = p;
-
-  p->pParse = &sParse;
-  label = sqlite3VdbeMakeLabel(&sParse);
-  p->pParse = 0;
-
-  return label;
+  if( p==0 || p->pParse==0 ) return 0;
+  return sqlite3VdbeMakeLabel(p->pParse);
 }
 
 /*
 ** Resolve a label to a specific address.
 */
 SQLITE_API void sqlite3_vdbe_resolve_label(Vdbe *p, int label){
-  if( p==0 ) return;
+  if( p==0 || p->pParse==0 ) return;
   sqlite3VdbeResolveLabel(p, label);
 }
 

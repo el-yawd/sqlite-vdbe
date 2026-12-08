@@ -524,6 +524,7 @@ impl Drop for ProgramBuilder {
     fn drop(&mut self) {
         if !self.raw.is_null() {
             unsafe {
+                ffi::sqlite3_vdbe_release_parse(self.raw);
                 // Finalize the Vdbe to clean up resources
                 ffi::sqlite3_finalize(self.raw as *mut ffi::sqlite3_stmt);
             }
