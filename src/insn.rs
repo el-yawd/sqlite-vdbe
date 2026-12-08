@@ -683,7 +683,8 @@ pub enum Insn {
     HaltWithError {
         /// Error code (SQLITE_OK for normal halt)
         error_code: i32,
-        /// What to do on error (0=nothing, 1=fail, 2=abort, 3=rollback)
+        /// What to do on error: `OE_*`, 1 = rollback the transaction, 2 =
+        /// abort (back out this statement), 3 = fail (keep its changes)
         on_error: i32,
     },
 
@@ -694,23 +695,28 @@ pub enum Insn {
     HaltWithMessage {
         /// Error code (e.g. SQLITE_ERROR)
         error_code: i32,
-        /// What to do on error (0=nothing, 1=fail, 2=abort, 3=rollback)
+        /// What to do on error: `OE_*`, 1 = rollback the transaction, 2 =
+        /// abort (back out this statement), 3 = fail (keep its changes)
         on_error: i32,
         /// Error message
         message: String,
     },
 
-    /// Check the value in register P3. If it is NULL then Halt using parameter
-    /// P1, P2, and P4 as if this were a Halt instruction. If the value in
-    /// register P3 is not NULL, then this routine is a no-op. The P5 parameter
-    /// should be 1.
+    /// If register `src` is NULL, halt like `HaltWithMessage` with
+    /// `error_code`, `on_error` and `message` (`step` returns the error).
+    /// Otherwise, do nothing. SQLite uses it for NOT NULL constraints.
+    ///
+    /// Emitted as `HaltIfNull P1=error_code P2=on_error P3=src P4=message`.
     HaltIfNull {
         /// Register to test
         src: i32,
-        /// Error code if NULL
+        /// Error code if NULL (e.g. SQLITE_CONSTRAINT); 0 halts normally
         error_code: i32,
-        /// Jump target if not NULL (0 = continue)
-        target: i32,
+        /// What to do on error: `OE_*`, 1 = rollback the transaction, 2 =
+        /// abort (back out this statement), 3 = fail (keep its changes)
+        on_error: i32,
+        /// Error message
+        message: String,
     },
 
     /// An unconditional jump to address P2. The next instruction executed will
@@ -3291,8 +3297,9 @@ impl Insn {
             Insn::HaltIfNull {
                 src,
                 error_code,
-                target,
-            } => (*src, *target, *error_code, 0),
+                on_error,
+                ..
+            } => (*error_code, *on_error, *src, 0),
             Insn::Goto { target } => (0, *target, 0, 0),
             Insn::Gosub { return_reg, target } => (*return_reg, *target, 0, 0),
             // P3 = 1: a register without an address falls through (BeginSubrtn).
@@ -3823,7 +3830,9 @@ impl Insn {
                 Some(InsnP4::String(affinity_string(affinities)))
             }
             Insn::String { value, .. } => Some(InsnP4::String(value.clone())),
-            Insn::HaltWithMessage { message, .. } => Some(InsnP4::String(message.clone())),
+            Insn::HaltWithMessage { message, .. } | Insn::HaltIfNull { message, .. } => {
+                Some(InsnP4::String(message.clone()))
+            }
             Insn::Raw { p4: P4::Int(i), .. } => Some(InsnP4::Int(*i)),
             Insn::Raw {
                 p4: P4::String(s), ..
