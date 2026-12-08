@@ -258,6 +258,20 @@ unsafe extern "C" {
     /// Get the number of opcodes in the program
     pub fn sqlite3_vdbe_op_count(p: *mut Vdbe) -> c_int;
 
+    /// Read the opcode, p1, p2, p3 and p5 at `addr` (SQLITE_RANGE if out of range)
+    pub fn sqlite3_vdbe_op_operands(
+        p: *mut Vdbe,
+        addr: c_int,
+        opcode: *mut c_int,
+        p1: *mut c_int,
+        p2: *mut c_int,
+        p3: *mut c_int,
+        p5: *mut c_int,
+    ) -> c_int;
+
+    /// The name of an opcode, as `EXPLAIN` shows it
+    pub fn sqlite3OpcodeName(opcode: c_int) -> *const c_char;
+
     /// Get the current VDBE state
     pub fn sqlite3_vdbe_state(p: *mut Vdbe) -> c_int;
 
