@@ -55,7 +55,7 @@ fn main() -> sqlite_vdbe::Result<()> {
     // Decrement counter and loop if not zero
     builder.add(Insn::IfNotZero {
         src: r_count,
-        target: loop_start.raw(),
+        target: loop_start.into(),
     });
 
     builder.add(Insn::Halt);

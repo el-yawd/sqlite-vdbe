@@ -1,7 +1,7 @@
 //! P5 flags on the comparison instructions (`CmpFlags`): each flag is checked
 //! by running the comparison on SQLite, not only by its encoding.
 
-use sqlite_vdbe::{Affinity, CmpFlags, Connection, Insn, StepResult, Value};
+use sqlite_vdbe::{Affinity, CmpFlags, Connection, Insn, Label, Reg, StepResult, Value};
 
 #[derive(Clone, Copy, Debug)]
 enum Op {
@@ -13,7 +13,7 @@ enum Op {
     Ge,
 }
 
-fn cmp(op: Op, lhs: i32, rhs: i32, target: i32, flags: CmpFlags) -> Insn {
+fn cmp(op: Op, lhs: Reg, rhs: Reg, target: Label, flags: CmpFlags) -> Insn {
     match op {
         Op::Eq => Insn::Eq {
             lhs,
@@ -54,7 +54,7 @@ fn cmp(op: Op, lhs: i32, rhs: i32, target: i32, flags: CmpFlags) -> Insn {
     }
 }
 
-fn load(b: &mut sqlite_vdbe::ProgramBuilder, v: &Value, dest: i32) {
+fn load(b: &mut sqlite_vdbe::ProgramBuilder, v: &Value, dest: Reg) {
     match v {
         Value::Null => b.add(Insn::Null { dest, count: 0 }),
         Value::Integer(i) => b.add(Insn::Int64 { value: *i, dest }),

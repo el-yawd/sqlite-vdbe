@@ -11,7 +11,7 @@
 
 use ephyra::gens;
 use ephyra::prelude::*;
-use sqlite_vdbe::{Connection, Insn, ProgramBuilder, StepResult, Value as V};
+use sqlite_vdbe::{Connection, Insn, ProgramBuilder, Reg, StepResult, Value as V};
 
 fn value(g: &mut Source) -> V {
     match g.index(4) {
@@ -69,7 +69,7 @@ fn select_all(conn: &Connection, columns: usize) -> Vec<Vec<V>> {
     rows
 }
 
-fn load(b: &mut ProgramBuilder, v: &V, dest: i32) {
+fn load(b: &mut ProgramBuilder, v: &V, dest: Reg) {
     b.add(match v {
         V::Null => Insn::Null { dest, count: 0 },
         V::Integer(i) => Insn::Int64 { value: *i, dest },
@@ -173,7 +173,7 @@ fn open_write_writes_sql_rows(t: Table) {
         b.add(Insn::NewRowid {
             cursor,
             dest: rowid,
-            prev_rowid: 0,
+            prev_rowid: None,
         });
         b.add(Insn::Insert {
             cursor,

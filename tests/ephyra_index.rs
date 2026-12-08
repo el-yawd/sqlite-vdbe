@@ -21,7 +21,9 @@ use std::cmp::Ordering;
 use common::{Coll, Comparator, load_key, pool, same_rows};
 use ephyra::Arbitrary;
 use ephyra::prelude::*;
-use sqlite_vdbe::{Connection, Insn, KeyInfo, Program, ProgramBuilder, StepResult, Value as V};
+use sqlite_vdbe::{
+    Connection, Insn, KeyInfo, Program, ProgramBuilder, Reg, StepResult, Value as V,
+};
 
 // ---------------------------------------------------------------------------
 // Generators
@@ -210,7 +212,7 @@ fn build(c: &Case, b: &mut ProgramBuilder) {
             count: 2 + n,
         });
     };
-    let set = |b: &mut ProgramBuilder, reg: i32, v: i64| {
+    let set = |b: &mut ProgramBuilder, reg: Reg, v: i64| {
         b.add(Insn::Int64 {
             value: v,
             dest: reg,
@@ -219,7 +221,7 @@ fn build(c: &Case, b: &mut ProgramBuilder) {
     let nulls = |b: &mut ProgramBuilder| {
         b.add(Insn::Null {
             dest: cols,
-            count: cols + n - 1,
+            count: (cols + (n - 1)).index(),
         });
     };
     let read_entry = |b: &mut ProgramBuilder| {

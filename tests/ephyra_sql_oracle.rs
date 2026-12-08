@@ -19,7 +19,9 @@
 
 use ephyra::prelude::*;
 use ephyra::{Arbitrary, gens};
-use sqlite_vdbe::{Affinity, CmpFlags, Connection, Insn, ProgramBuilder, StepResult, Value as V};
+use sqlite_vdbe::{
+    Affinity, CmpFlags, Connection, Insn, ProgramBuilder, Reg, StepResult, Value as V,
+};
 
 // ---------------------------------------------------------------------------
 // Generators
@@ -175,7 +177,7 @@ impl BinOp {
         }
     }
 
-    fn insn(self, lhs: i32, rhs: i32, dest: i32) -> Insn {
+    fn insn(self, lhs: Reg, rhs: Reg, dest: Reg) -> Insn {
         match self {
             BinOp::Add => Insn::Add { lhs, rhs, dest },
             BinOp::Subtract => Insn::Subtract { lhs, rhs, dest },
@@ -281,7 +283,7 @@ fn exprs() -> BoxGen<Expr> {
 // ---------------------------------------------------------------------------
 
 /// Emit `lit` into `dest`.
-fn load(b: &mut ProgramBuilder, lit: &Lit, dest: i32) {
+fn load(b: &mut ProgramBuilder, lit: &Lit, dest: Reg) {
     match lit {
         Lit::Null => {
             b.add(Insn::Null { dest, count: 0 });
@@ -310,7 +312,7 @@ fn load(b: &mut ProgramBuilder, lit: &Lit, dest: i32) {
 
 /// Emit `e` into a fresh register and return it. Leaves are appended to
 /// `params` in the order their `?N` appears in the SQL.
-fn emit(b: &mut ProgramBuilder, e: &Expr, sql: &mut String, params: &mut Vec<V>) -> i32 {
+fn emit(b: &mut ProgramBuilder, e: &Expr, sql: &mut String, params: &mut Vec<V>) -> Reg {
     let dest = b.alloc_register();
     match e {
         Expr::Lit(l) => {
@@ -347,7 +349,7 @@ fn emit(b: &mut ProgramBuilder, e: &Expr, sql: &mut String, params: &mut Vec<V>)
                     });
                     b.add(Insn::Cast {
                         src: dest,
-                        affinity: aff.code() as i32,
+                        affinity: aff,
                     });
                 }
                 _ => unreachable!(),
@@ -672,7 +674,7 @@ impl Bound {
 }
 
 /// Load `cells` into consecutive registers from `start`.
-fn load_cells(b: &mut ProgramBuilder, cells: &[Cell], start: i32) {
+fn load_cells(b: &mut ProgramBuilder, cells: &[Cell], start: Reg) {
     for (i, c) in cells.iter().enumerate() {
         let dest = start + i as i32;
         match &c.value {
@@ -682,7 +684,7 @@ fn load_cells(b: &mut ProgramBuilder, cells: &[Cell], start: i32) {
                 load(b, &Lit::Text(text), dest);
                 b.add(Insn::Cast {
                     src: dest,
-                    affinity: Affinity::Blob.code() as i32,
+                    affinity: Affinity::Blob,
                 });
             }
         }
@@ -797,7 +799,7 @@ fn make_record_affinity_matches_column_affinity(
     b.add(Insn::NewRowid {
         cursor,
         dest: rowid,
-        prev_rowid: 0,
+        prev_rowid: None,
     });
     b.add(Insn::Insert {
         cursor,

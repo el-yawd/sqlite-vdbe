@@ -15,7 +15,7 @@
 
 use ephyra::gens;
 use ephyra::prelude::*;
-use sqlite_vdbe::{Collation, Connection, Insn, ProgramBuilder, StepResult, Value as V};
+use sqlite_vdbe::{Collation, Connection, Insn, ProgramBuilder, Reg, StepResult, Value as V};
 
 // ---------------------------------------------------------------------------
 // Values
@@ -42,7 +42,7 @@ fn value(g: &mut Source) -> V {
     }
 }
 
-fn load(b: &mut ProgramBuilder, v: &V, dest: i32) {
+fn load(b: &mut ProgramBuilder, v: &V, dest: Reg) {
     b.add(match v {
         V::Null => Insn::Null { dest, count: 0 },
         V::Integer(i) => Insn::Int64 { value: *i, dest },
@@ -167,7 +167,7 @@ fn scalar_functions_match_sql(c: Call) {
     }
     if c.collation != Collation::Binary {
         b.add(Insn::CollSeq {
-            dest: 0,
+            dest: None,
             collation: c.collation,
         });
     }
@@ -264,7 +264,7 @@ fn aggregates_match_sql(c: Agg) {
         load(&mut b, &row[1], args + 1);
         if c.collation != Collation::Binary {
             b.add(Insn::CollSeq {
-                dest: 0,
+                dest: None,
                 collation: c.collation,
             });
         }
@@ -371,7 +371,7 @@ fn window_aggregates_match_sql(c: Win) {
         if i >= c.width {
             b.add(Insn::AggInverse {
                 name: c.name.into(),
-                args: reg - c.width as i32,
+                args: reg + -(c.width as i32),
                 num_args: 1,
                 accum,
             });

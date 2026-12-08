@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 
 use ephyra::Arbitrary;
-use sqlite_vdbe::{Collation, Connection, Insn, ProgramBuilder, StepResult, Value as V};
+use sqlite_vdbe::{Collation, Connection, Insn, ProgramBuilder, Reg, StepResult, Value as V};
 
 /// Values that collide: `'a'`, `'A'`, `'a '`; `1`, `1.0`.
 pub fn pool() -> Vec<V> {
@@ -100,7 +100,7 @@ impl Comparator {
     }
 }
 
-pub fn load(b: &mut ProgramBuilder, v: &V, dest: i32) {
+pub fn load(b: &mut ProgramBuilder, v: &V, dest: Reg) {
     b.add(match v {
         V::Null => Insn::Null { dest, count: 0 },
         V::Integer(i) => Insn::Int64 { value: *i, dest },
@@ -116,7 +116,7 @@ pub fn load(b: &mut ProgramBuilder, v: &V, dest: i32) {
     });
 }
 
-pub fn load_key(b: &mut ProgramBuilder, k: &[V], start: i32) {
+pub fn load_key(b: &mut ProgramBuilder, k: &[V], start: Reg) {
     for (i, v) in k.iter().enumerate() {
         load(b, v, start + i as i32);
     }

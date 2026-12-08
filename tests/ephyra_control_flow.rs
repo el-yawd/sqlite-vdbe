@@ -8,7 +8,7 @@
 //! past the point where SQLite grows its opcode array.
 
 use ephyra::prelude::*;
-use sqlite_vdbe::{Connection, Insn, StepResult};
+use sqlite_vdbe::{Connection, Insn, Label, Reg, StepResult};
 
 /// Register 0 is the counter used by `IfPos` (always an integer); 1..=3 hold
 /// data (an integer or NULL).
@@ -250,10 +250,10 @@ fn interpret(p: &Prog) -> Vec<Option<i64>> {
 fn programs_match_model(p: Prog) {
     let mut conn = Connection::open_in_memory().unwrap();
     let mut b = conn.new_program().unwrap();
-    let regs: Vec<i32> = (0..4).map(|_| b.alloc_register()).collect();
-    let rets: Vec<i32> = p.subs.iter().map(|_| b.alloc_register()).collect();
-    let pos: Vec<i32> = (0..=p.main.len()).map(|_| b.make_label()).collect();
-    let subs: Vec<i32> = p.subs.iter().map(|_| b.make_label()).collect();
+    let regs: Vec<Reg> = (0..4).map(|_| b.alloc_register()).collect();
+    let rets: Vec<Reg> = p.subs.iter().map(|_| b.alloc_register()).collect();
+    let pos: Vec<Label> = (0..=p.main.len()).map(|_| b.make_label()).collect();
+    let subs: Vec<Label> = p.subs.iter().map(|_| b.make_label()).collect();
 
     let straight = |b: &mut sqlite_vdbe::ProgramBuilder, op: &Op| {
         b.add(match op {

@@ -17,7 +17,12 @@ fn unwritten_registers_read_null() {
     let mut p = b.finish(5).unwrap();
     assert_eq!(p.step().unwrap(), StepResult::Row);
     for i in 0..5 {
-        assert_eq!(p.column_value(i), Value::Null, "register {}", first + i);
+        assert_eq!(
+            p.column_value(i),
+            Value::Null,
+            "register {}",
+            (first + i).index()
+        );
     }
 }
 
@@ -61,7 +66,7 @@ fn setup_block_follows_the_program() {
         ops,
         [
             ("Init", 0, 3, 0),
-            ("Integer", 1, r, 0),
+            ("Integer", 1, r.index(), 0),
             ("Halt", 0, 0, 0),
             ("Null", 0, 1, 3),
             ("Goto", 0, 1, 0),
