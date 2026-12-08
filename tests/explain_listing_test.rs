@@ -21,7 +21,8 @@ fn listing_shows_resolved_labels_and_p5() {
         .skip(2)
         .map(|l| l.split_whitespace().collect())
         .collect();
-    // Address 0 is the Init that sqlite3VdbeCreate adds; the builder's ops follow.
+    // Address 0 is the Init that sqlite3VdbeCreate adds; the builder's ops
+    // follow, then the setup block that sets the registers to NULL.
     let ops: Vec<(&str, &str)> = rows.iter().map(|r| (r[0], r[1])).collect();
     assert_eq!(
         ops,
@@ -30,7 +31,9 @@ fn listing_shows_resolved_labels_and_p5() {
             ("1", "Integer"),
             ("2", "Goto"),
             ("3", "Integer"),
-            ("4", "Halt")
+            ("4", "Halt"),
+            ("5", "Null"),
+            ("6", "Goto")
         ],
         "{listing}"
     );
@@ -51,7 +54,7 @@ fn instructions_are_indexed_by_address() {
     b.add(Insn::Halt);
     let p = b.finish(0).unwrap();
     let ins = p.instructions();
-    assert_eq!(ins.len(), 7);
+    assert_eq!(ins.len(), 9); // with the Null and Goto of the setup block
     assert_eq!(ins[0].opcode, "Init");
     for i in 0..5 {
         assert_eq!(

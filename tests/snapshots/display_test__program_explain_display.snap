@@ -1,14 +1,15 @@
 ---
 source: tests/display_test.rs
-assertion_line: 35
 expression: program.to_string()
 ---
 addr  opcode         p1    p2    p3    p4             p5  comment
 ----  -------------  ----  ----  ----  -------------  --  -------------
-0     Init           0     1     0                    0   
+0     Init           0     7     0                    0   
 1     Init           0     4     0                    0   Start at 4
 2     Add            2     2     1                    0   r[1]=r[2]+r[2]
 3     ResultRow      1     1     0                    0   output=r[1]
 4     Halt           0     0     0                    0   
 5     Integer        1     2     0                    0   r[2]=1
 6     Goto           0     1     0                    0   select 1 + 1;
+7     Null           0     1     2                    0   
+8     Goto           0     1     0                    0

@@ -264,6 +264,8 @@ unsafe extern "C" {
 
     pub fn sqlite3VdbeChangeP5(p: *mut Vdbe, p5: u16);
 
+    pub fn sqlite3VdbeChangeP2(p: *mut Vdbe, addr: c_int, p2: c_int);
+
     pub fn sqlite3VdbeChangeP4(p: *mut Vdbe, addr: c_int, zP4: *const c_char, n: c_int);
 
     pub fn sqlite3VdbeJumpHere(p: *mut Vdbe, addr: c_int);

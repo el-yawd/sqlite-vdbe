@@ -28,7 +28,7 @@ use std::marker::PhantomData;
 
 use crate::error::{Error, Result};
 use crate::ffi;
-use crate::insn::{Insn, InsnP4};
+use crate::insn::{Insn, InsnP4, RawOpcode};
 use crate::value::Value;
 
 // Re-export for backwards compatibility
@@ -475,6 +475,20 @@ impl ProgramBuilder {
     /// An executable `Program` that can be stepped through.
     pub fn finish(mut self, num_columns: u16) -> Result<Program> {
         unsafe {
+            // SQLite leaves registers undefined (MEM_Undefined), not NULL, until
+            // they are written, and reading one reads garbage. Like SQLite's own
+            // programs, start with a setup block at the end: the Init at
+            // address 0 jumps to it, it sets every register to NULL, and it
+            // jumps back to address 1. It runs on every execution, including
+            // after reset.
+            let last_register = self.next_register - 1;
+            if last_register >= 1 {
+                let setup = ffi::sqlite3VdbeCurrentAddr(self.raw);
+                ffi::sqlite3VdbeAddOp3(self.raw, RawOpcode::Null as i32, 0, 1, last_register);
+                ffi::sqlite3VdbeAddOp2(self.raw, RawOpcode::Goto as i32, 0, 1);
+                ffi::sqlite3VdbeChangeP2(self.raw, 0, setup);
+            }
+
             // Set the number of result columns
             ffi::sqlite3VdbeSetNumCols(self.raw, num_columns as i32);
 
