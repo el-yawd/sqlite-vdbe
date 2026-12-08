@@ -117,7 +117,7 @@ pub mod opcode {
 // Re-export main types at crate root
 pub use connection::Connection;
 pub use error::{Error, Result};
-pub use insn::{Insn, P4, RawOpcode};
+pub use insn::{Affinity, CmpFlags, Insn, P4, RawOpcode};
 pub use program::{Address, InsnRecord, Program, ProgramBuilder, StepResult};
 pub use value::Value;
 

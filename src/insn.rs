@@ -242,6 +242,115 @@ pub enum P4 {
     String(String),
 }
 
+/// A type affinity (`SQLITE_AFF_*`), as used by comparisons and `Cast`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Affinity {
+    /// `SQLITE_AFF_NONE`: no affinity.
+    None = 0x40,
+    /// `SQLITE_AFF_BLOB`: values are used as they are.
+    Blob = 0x41,
+    /// `SQLITE_AFF_TEXT`
+    Text = 0x42,
+    /// `SQLITE_AFF_NUMERIC`
+    Numeric = 0x43,
+    /// `SQLITE_AFF_INTEGER`
+    Integer = 0x44,
+    /// `SQLITE_AFF_REAL`
+    Real = 0x45,
+    /// `SQLITE_AFF_FLEXNUM`
+    FlexNum = 0x46,
+}
+
+impl Affinity {
+    /// The affinity character SQLite uses (`'A'` for BLOB, `'C'` for NUMERIC, ...).
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+/// The P5 flags of the comparison opcodes (`Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`).
+///
+/// The default is no affinity, no `JUMPIFNULL` and no `NULLEQ`: values are
+/// compared as they are, and the jump is not taken if either operand is NULL.
+///
+/// ```
+/// use sqlite_vdbe::{Affinity, CmpFlags};
+///
+/// // Like SQL's `a < b` on two numeric columns: text that looks like a number
+/// // is compared as a number, and a NULL operand takes the jump.
+/// let flags = CmpFlags::new().with_affinity(Affinity::Numeric).jump_if_null();
+/// assert_eq!(flags.p5(), 0x43 | 0x10);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct CmpFlags {
+    /// Coerce both operands to this affinity before comparing them.
+    ///
+    /// - `Numeric`, `Integer`, `Real`, `FlexNum`: an operand that is text (and
+    ///   not also a number) is converted to a number if it looks like one.
+    /// - `Text`: if either operand is text, a numeric operand is converted to text.
+    /// - `None`, `Blob`, or no affinity: no conversion.
+    ///
+    /// The conversion only applies to the comparison: the operand registers
+    /// keep their values and types.
+    pub affinity: Option<Affinity>,
+    /// `SQLITE_JUMPIFNULL`: take the jump if either operand is NULL. Without
+    /// it, a NULL operand falls through. Ignored when `null_eq` is set.
+    pub jump_if_null: bool,
+    /// `SQLITE_NULLEQ`: NULL compares equal to NULL and unequal to everything
+    /// else, so the result is never NULL. Only valid on `Eq` and `Ne`.
+    pub null_eq: bool,
+}
+
+impl CmpFlags {
+    /// `SQLITE_JUMPIFNULL`
+    pub const JUMPIFNULL: u16 = 0x10;
+    /// `SQLITE_NULLEQ`
+    pub const NULLEQ: u16 = 0x80;
+
+    /// No affinity and no flags (the same as `CmpFlags::default()`).
+    pub const fn new() -> CmpFlags {
+        CmpFlags {
+            affinity: None,
+            jump_if_null: false,
+            null_eq: false,
+        }
+    }
+
+    /// Set the affinity both operands are coerced to.
+    pub const fn with_affinity(mut self, affinity: Affinity) -> CmpFlags {
+        self.affinity = Some(affinity);
+        self
+    }
+
+    /// Set `SQLITE_JUMPIFNULL`.
+    pub const fn jump_if_null(mut self) -> CmpFlags {
+        self.jump_if_null = true;
+        self
+    }
+
+    /// Set `SQLITE_NULLEQ` (only valid on `Eq` and `Ne`).
+    pub const fn null_eq(mut self) -> CmpFlags {
+        self.null_eq = true;
+        self
+    }
+
+    /// The P5 value these flags encode to.
+    pub const fn p5(self) -> u16 {
+        let mut p5 = match self.affinity {
+            Some(a) => a as u16,
+            None => 0,
+        };
+        if self.jump_if_null {
+            p5 |= Self::JUMPIFNULL;
+        }
+        if self.null_eq {
+            p5 |= Self::NULLEQ;
+        }
+        p5
+    }
+}
+
 /// A VDBE instruction with semantically named fields
 ///
 /// Each variant represents a specific VDBE opcode with its operands
@@ -719,13 +828,12 @@ pub enum Insn {
     /// Compare the values in register P1 and P3. If reg(P3)==reg(P1) then jump
     /// to address P2.
     ///
-    /// The SQLITE_AFF_MASK portion of P5 must be an affinity character -
-    /// SQLITE_AFF_TEXT, SQLITE_AFF_INTEGER, and so forth. An attempt is made to
-    /// coerce both inputs according to this affinity before the comparison is
-    /// made. If the SQLITE_AFF_MASK is 0x00, then numeric affinity is used.
-    /// Note that the affinity conversions are stored back into the input
-    /// registers P1 and P3. So this opcode can cause persistent changes to
-    /// registers P1 and P3.
+    /// `flags.affinity` (the SQLITE_AFF_MASK portion of P5) says how both
+    /// inputs are coerced before the comparison: see [`CmpFlags::affinity`].
+    /// With no affinity (P5 & SQLITE_AFF_MASK == 0), `None` or `Blob`, they are
+    /// compared as they are. The conversions only apply to the comparison:
+    /// SQLite restores the registers' types afterwards, so P1 and P3 keep
+    /// their values.
     ///
     /// Once any conversions have taken place, and neither value is NULL, the
     /// values are compared. If both values are blobs then memcmp() is used to
@@ -736,7 +844,7 @@ pub enum Insn {
     /// If the two values are of different types, then numbers are considered
     /// less than strings and strings are considered less than blobs.
     ///
-    /// If SQLITE_NULLEQ is set in P5 then the result of comparison is always
+    /// If SQLITE_NULLEQ is set in P5 (`flags.null_eq`) then the result of comparison is always
     /// either true or false and is never NULL. If both operands are NULL then
     /// the result of comparison is true. If either operand is NULL then the
     /// result is false. If neither operand is NULL the result is the same as it
@@ -751,6 +859,8 @@ pub enum Insn {
         rhs: i32,
         /// Target address if equal
         target: i32,
+        /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
+        flags: CmpFlags,
     },
 
     /// This works just like the Eq opcode except that the jump is taken if the
@@ -763,22 +873,23 @@ pub enum Insn {
         rhs: i32,
         /// Target address if not equal
         target: i32,
+        /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
+        flags: CmpFlags,
     },
 
     /// Compare the values in register P1 and P3. If reg(P3)<reg(P1) then jump
     /// to address P2.
     ///
-    /// If the SQLITE_JUMPIFNULL bit of P5 is set and either reg(P1) or reg(P3)
+    /// If the SQLITE_JUMPIFNULL bit of P5 (`flags.jump_if_null`) is set and either reg(P1) or reg(P3)
     /// is NULL then the take the jump. If the SQLITE_JUMPIFNULL bit is clear
     /// then fall through if either operand is NULL.
     ///
-    /// The SQLITE_AFF_MASK portion of P5 must be an affinity character -
-    /// SQLITE_AFF_TEXT, SQLITE_AFF_INTEGER, and so forth. An attempt is made to
-    /// coerce both inputs according to this affinity before the comparison is
-    /// made. If the SQLITE_AFF_MASK is 0x00, then numeric affinity is used.
-    /// Note that the affinity conversions are stored back into the input
-    /// registers P1 and P3. So this opcode can cause persistent changes to
-    /// registers P1 and P3.
+    /// `flags.affinity` (the SQLITE_AFF_MASK portion of P5) says how both
+    /// inputs are coerced before the comparison: see [`CmpFlags::affinity`].
+    /// With no affinity (P5 & SQLITE_AFF_MASK == 0), `None` or `Blob`, they are
+    /// compared as they are. The conversions only apply to the comparison:
+    /// SQLite restores the registers' types afterwards, so P1 and P3 keep
+    /// their values.
     ///
     /// Once any conversions have taken place, and neither value is NULL, the
     /// values are compared. If both values are blobs then memcmp() is used to
@@ -798,6 +909,8 @@ pub enum Insn {
         rhs: i32,
         /// Target address if less than
         target: i32,
+        /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
+        flags: CmpFlags,
     },
 
     /// This works just like the Lt opcode except that the jump is taken if the
@@ -810,6 +923,8 @@ pub enum Insn {
         rhs: i32,
         /// Target address if less than or equal
         target: i32,
+        /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
+        flags: CmpFlags,
     },
 
     /// This works just like the Lt opcode except that the jump is taken if the
@@ -822,6 +937,8 @@ pub enum Insn {
         rhs: i32,
         /// Target address if greater than
         target: i32,
+        /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
+        flags: CmpFlags,
     },
 
     /// This works just like the Lt opcode except that the jump is taken if the
@@ -834,6 +951,8 @@ pub enum Insn {
         rhs: i32,
         /// Target address if greater than or equal
         target: i32,
+        /// P5: affinity, `JUMPIFNULL` and `NULLEQ` (see [`CmpFlags`])
+        flags: CmpFlags,
     },
 
     // =========================================================================
@@ -3438,12 +3557,42 @@ impl Insn {
 
             // Comparisons - Jump to P2 if P3 op P1
             // For lhs op rhs: P1=rhs, P3=lhs, P2=target
-            Insn::Eq { lhs, rhs, target } => (*rhs, *target, *lhs, 0),
-            Insn::Ne { lhs, rhs, target } => (*rhs, *target, *lhs, 0),
-            Insn::Lt { lhs, rhs, target } => (*rhs, *target, *lhs, 0),
-            Insn::Le { lhs, rhs, target } => (*rhs, *target, *lhs, 0),
-            Insn::Gt { lhs, rhs, target } => (*rhs, *target, *lhs, 0),
-            Insn::Ge { lhs, rhs, target } => (*rhs, *target, *lhs, 0),
+            Insn::Eq {
+                lhs,
+                rhs,
+                target,
+                flags,
+            } => (*rhs, *target, *lhs, flags.p5()),
+            Insn::Ne {
+                lhs,
+                rhs,
+                target,
+                flags,
+            } => (*rhs, *target, *lhs, flags.p5()),
+            Insn::Lt {
+                lhs,
+                rhs,
+                target,
+                flags,
+            } => (*rhs, *target, *lhs, flags.p5()),
+            Insn::Le {
+                lhs,
+                rhs,
+                target,
+                flags,
+            } => (*rhs, *target, *lhs, flags.p5()),
+            Insn::Gt {
+                lhs,
+                rhs,
+                target,
+                flags,
+            } => (*rhs, *target, *lhs, flags.p5()),
+            Insn::Ge {
+                lhs,
+                rhs,
+                target,
+                flags,
+            } => (*rhs, *target, *lhs, flags.p5()),
 
             // Register tests
             Insn::IfPos {
