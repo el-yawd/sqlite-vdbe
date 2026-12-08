@@ -4,11 +4,23 @@ version = "0.0.3"
 edition = "2024"
 rust-version = "1.93"
 description = "Low-level access to SQLite's VDBE bytecode engine"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/el-yawd/sqlite-vdbe"
 keywords = ["sqlite", "vdbe", "bytecode", "database"]
 categories = ["database", "api-bindings"]
+documentation = "https://docs.rs/sqlite_vdbe"
+# Tests, scripts and CI config stay in the repository.
+include = [
+    "/src",
+    "/c",
+    "/build.rs",
+    "/examples",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
 
 [lib]
 name = "sqlite_vdbe"

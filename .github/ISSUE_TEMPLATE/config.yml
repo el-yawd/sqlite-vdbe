@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security issue
+    url: https://github.com/el-yawd/sqlite-vdbe/security/advisories/new
+    about: Report a crash or memory error from safe code privately.

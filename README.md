@@ -118,15 +118,18 @@ This crate compiles SQLite in multi-thread mode (`SQLITE_THREADSAFE=2`): separat
 
 - A C compiler (cc)
 
-## Updating the bundled SQLite
+## Contributing
 
-Opcode numbers and some internal constants change between SQLite versions,
-and a stale copy fails silently. After replacing `c/sqlite/sqlite3.{c,h}`:
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
 
-1. Regenerate the `RawOpcode` enum from the `#define OP_*` lines of the
-   `opcodes.h` section of `sqlite3.c`, and update the `P4_*` constants in
-   `src/ffi.rs` from `vdbe.h`.
-2. Diff the `/* Opcode: ... */` comments of `vdbe.c` between the two versions,
-   and update each `Insn` whose operands changed.
-3. `cargo test`. `tests/constants_test.rs` compares every `RawOpcode` and
-   `P4_*` value with the compiled SQLite.
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this crate by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.
+
+The bundled SQLite is in the [public domain](https://sqlite.org/copyright.html).

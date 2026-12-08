@@ -1,0 +1,16 @@
+name: Feature request
+description: An instruction, API or capability you need
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: The program or use case, and what is missing or awkward today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed API (optional)
+      render: rust
