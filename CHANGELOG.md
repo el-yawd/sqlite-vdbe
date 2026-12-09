@@ -7,6 +7,8 @@ version may break the API).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-08
+
 ### Added
 
 - `Insn::IsTypeReg`: jump on the type of the value in a register (`IsType`
@@ -19,6 +21,9 @@ version may break the API).
   `finish` rejects `IsType` on a cursor that is never opened.
 
 ## [0.1.0] - 2026-12-08
+
+Tagged but not published to crates.io (the publish token had expired); 0.1.1
+is the first release on crates.io with these changes.
 
 The road to 0.1.0: every `Insn` was audited against SQLite's own opcode
 documentation, each fix is backed by a property test, and instructions that
@@ -105,6 +110,7 @@ SQLite would run out of bounds are rejected by `ProgramBuilder::finish`.
 
 Earlier releases have no changelog.
 
-[Unreleased]: https://github.com/el-yawd/sqlite-vdbe/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/el-yawd/sqlite-vdbe/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/el-yawd/sqlite-vdbe/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/el-yawd/sqlite-vdbe/compare/v0.0.3...v0.1.0
 [0.0.3]: https://github.com/el-yawd/sqlite-vdbe/releases/tag/v0.0.3
