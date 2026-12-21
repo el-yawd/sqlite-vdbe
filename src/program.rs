@@ -25,6 +25,7 @@
 use std::ffi::CString;
 use std::fmt;
 use std::marker::PhantomData;
+use std::os::raw::{c_int, c_void};
 
 use crate::error::{Error, Result};
 use crate::ffi;
@@ -974,6 +975,7 @@ impl ProgramBuilder {
             raw: self.raw,
             db: self.db,
             done: false,
+            step_blocks: 0,
             instructions,
             _marker: PhantomData,
         };
@@ -1038,6 +1040,9 @@ pub struct Program {
     raw: *mut ffi::Vdbe,
     db: *mut ffi::sqlite3,
     done: bool,
+    /// How many times the VM step counter has passed a multiple of
+    /// `STEP_BLOCK` (see [`Program::vm_steps`]).
+    step_blocks: u64,
     /// Recorded instructions for display purposes
     instructions: Vec<InsnRecord>,
     // Mark as !Send and !Sync
@@ -1051,6 +1056,7 @@ impl Program {
             raw,
             db,
             done: false,
+            step_blocks: 0,
             instructions: Vec::new(),
             _marker: PhantomData,
         }
@@ -1061,7 +1067,20 @@ impl Program {
     /// Returns `Row` if a result row is available (retrieve with `column_*`),
     /// or `Done` if execution completed.
     pub fn step(&mut self) -> Result<StepResult> {
-        let rc = unsafe { ffi::sqlite3_step(self.raw as *mut ffi::sqlite3_stmt) };
+        // Count the VM steps (see `vm_steps`). The progress handler belongs
+        // to the connection, so it is only installed while this program runs.
+        let blocks: *mut u64 = &mut self.step_blocks;
+        let rc = unsafe {
+            ffi::sqlite3_progress_handler(
+                self.db,
+                STEP_BLOCK,
+                Some(count_step_block),
+                blocks.cast(),
+            );
+            let rc = ffi::sqlite3_step(self.raw as *mut ffi::sqlite3_stmt);
+            ffi::sqlite3_progress_handler(self.db, 0, None, std::ptr::null_mut());
+            rc
+        };
 
         match rc {
             ffi::SQLITE_ROW => Ok(StepResult::Row),
@@ -1093,6 +1112,26 @@ impl Program {
                 Err(Error::from_code_with_message(rc, msg))
             }
         }
+    }
+
+    /// The number of instructions this program has executed since it was
+    /// built or prepared, over all runs: [`reset`](Program::reset) doesn't
+    /// clear it. Take the difference of two readings to measure one run.
+    ///
+    /// SQLite counts steps in 32 bits (`SQLITE_STMTSTATUS_VM_STEP`), which
+    /// wraps after about 4.3 billion. This count doesn't: while the program
+    /// runs, a progress handler counts each block of 2^30 steps, and the
+    /// 32-bit counter supplies the rest. So [`step`](Program::step) replaces
+    /// any progress handler set on the connection.
+    pub fn vm_steps(&self) -> u64 {
+        let counter = unsafe {
+            ffi::sqlite3_stmt_status(
+                self.raw as *mut ffi::sqlite3_stmt,
+                ffi::SQLITE_STMTSTATUS_VM_STEP,
+                0,
+            )
+        } as u32;
+        self.step_blocks * STEP_BLOCK as u64 + (counter % STEP_BLOCK as u32) as u64
     }
 
     /// Check if execution has completed
@@ -1276,6 +1315,24 @@ impl fmt::Display for Program {
 
         Ok(())
     }
+}
+
+/// The progress handler's period, in VM steps.
+///
+/// SQLite starts each `sqlite3_step` at `counter % STEP_BLOCK` steps into a
+/// period, where `counter` is the 32-bit step counter, and calls the handler
+/// once for each period completed (before it adds the call's steps to the
+/// counter, if not sooner). Since `STEP_BLOCK` divides 2^32, the counter
+/// wrapping doesn't shift the periods, and the number of calls is exactly
+/// `total steps / STEP_BLOCK`. Unit tests use a small block to cross many
+/// periods quickly.
+const STEP_BLOCK: c_int = if cfg!(test) { 1 << 6 } else { 1 << 30 };
+
+unsafe extern "C" fn count_step_block(blocks: *mut c_void) -> c_int {
+    // SAFETY: `step` passes a pointer to its own `step_blocks`, and removes
+    // the handler before it returns.
+    unsafe { *blocks.cast::<u64>() += 1 };
+    0
 }
 
 impl Drop for Program {

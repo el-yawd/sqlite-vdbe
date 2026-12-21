@@ -26,6 +26,8 @@ pub enum Vdbe {}
 // Result codes
 // =============================================================================
 
+pub const SQLITE_STMTSTATUS_VM_STEP: c_int = 4;
+
 pub const SQLITE_OK: c_int = 0;
 pub const SQLITE_ERROR: c_int = 1;
 pub const SQLITE_INTERNAL: c_int = 2;
@@ -178,6 +180,15 @@ unsafe extern "C" {
     pub fn sqlite3_finalize(pStmt: *mut sqlite3_stmt) -> c_int;
 
     pub fn sqlite3_clear_bindings(pStmt: *mut sqlite3_stmt) -> c_int;
+
+    pub fn sqlite3_stmt_status(pStmt: *mut sqlite3_stmt, op: c_int, resetFlg: c_int) -> c_int;
+
+    pub fn sqlite3_progress_handler(
+        db: *mut sqlite3,
+        nOps: c_int,
+        xProgress: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+        pArg: *mut c_void,
+    );
 
     pub fn sqlite3_prepare_v2(
         db: *mut sqlite3,

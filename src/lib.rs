@@ -188,3 +188,5 @@ pub mod codes {
 
 #[cfg(test)]
 mod constants_tests;
+#[cfg(test)]
+mod vm_steps_tests;
