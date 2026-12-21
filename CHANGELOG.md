@@ -7,6 +7,14 @@ version may break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `Program::vm_steps`: the number of instructions a program has executed,
+  in 64 bits. SQLite's own counter (`SQLITE_STMTSTATUS_VM_STEP`) is 32 bits
+  and wraps after about 4.3 billion steps; this one counts the blocks of
+  2^30 steps with a progress handler, installed only while `step` runs, so
+  `step` replaces any progress handler set on the connection.
+
 ## [0.1.1] - 2026-12-08
 
 ### Added
