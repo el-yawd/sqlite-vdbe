@@ -14,6 +14,10 @@ version may break the API).
   and wraps after about 4.3 billion steps; this one counts the blocks of
   2^30 steps with a progress handler, installed only while `step` runs, so
   `step` replaces any progress handler set on the connection.
+- SQLite's math functions (`sqrt`, `floor`, `ceil`, `pow`, `ln`, `log`,
+  `exp`, `mod`, `pi`, the trigonometric functions, ...): the bundled SQLite
+  is now built with `SQLITE_ENABLE_MATH_FUNCTIONS`, so `Function` can call
+  them.
 
 ## [0.1.1] - 2026-12-08
 
