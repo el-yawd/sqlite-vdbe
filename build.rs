@@ -50,6 +50,8 @@ fn main() {
             .define("SQLITE_ENABLE_FTS5", None)
             .define("SQLITE_ENABLE_RTREE", None)
             .define("SQLITE_ENABLE_JSON1", None)
+            // sqrt, floor, pow, ln, the trig functions, ...
+            .define("SQLITE_ENABLE_MATH_FUNCTIONS", None)
             // Multi-thread mode: each connection may only be used by one thread at
             // a time (`Connection` is !Send/!Sync), but separate connections on
             // separate threads are safe. With 0, SQLite's global state (init,
